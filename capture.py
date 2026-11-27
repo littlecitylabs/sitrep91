@@ -83,7 +83,8 @@ from datetime import datetime
 from pathlib import Path
 
 from bleak import BleakClient, BleakScanner
-from bleak.exc import BleakDeviceNotFoundError, BleakError
+from bleak.exc import (BleakBluetoothNotAvailableError,
+                       BleakDeviceNotFoundError, BleakError)
 
 from drift import FIRMWARE_FINGERPRINTS, Fingerprint, FrameValidator
 from protocol import (
@@ -142,6 +143,11 @@ BUILTIN_BASELINE = _BuiltinBaseline()
 # was about to come back by itself. 6 clears ~2 min with two attempts of
 # margin and still warns well inside the 15 of the genuinely stuck case.
 STALE_LINK_AFTER = 6
+
+# Consecutive reconnect attempts that find no Bluetooth adapter before the
+# window is told so (about 6 s at one attempt per 3 s). One is enough to be
+# sure it is true; two keeps a momentary blip from flashing a banner.
+NO_ADAPTER_AFTER = 2
 
 # The first connection of a session: how long to keep scanning before giving
 # up. Measured: after a clean disconnect the
@@ -535,16 +541,20 @@ VERIFIED_MODES = (Mode.CHARGE, Mode.DISCHARGE, Mode.STORAGE)
 #   Li-ion   discharge (including four slots at once), charge, storage
 #   NiMH     discharge, charge
 #   Eneloop  discharge, charge
+#   LiFePO4, LTO, Na-ion   discharge, charge, storage
 #
 # Li-ion STORAGE was verified by a run started from the GUI; to take it out,
 # delete Mode.STORAGE from the Li-ion row and nothing else. ROADMAP.md's table
 # repeats this one, and test_capture.py checks the two agree.
-# Never run: Li-ion HV, LiFePO4, LTO, Na-ion, NiCd, NiZn, RAM, and every Cycle,
-# Refresh and Break-In mode.
+# Never run: Li-ion HV, NiCd, NiZn, RAM, and every Cycle, Refresh and Break-In
+# mode.
 VERIFIED_CONTROL = {
     Chemistry.LIION: (Mode.CHARGE, Mode.DISCHARGE, Mode.STORAGE),
     Chemistry.NIMH: (Mode.CHARGE, Mode.DISCHARGE),
     Chemistry.ENELOOP: (Mode.CHARGE, Mode.DISCHARGE),
+    Chemistry.LIFEPO4: (Mode.CHARGE, Mode.DISCHARGE, Mode.STORAGE),
+    Chemistry.LTO: (Mode.CHARGE, Mode.DISCHARGE, Mode.STORAGE),
+    Chemistry.NAION: (Mode.CHARGE, Mode.DISCHARGE, Mode.STORAGE),
 }
 
 
@@ -585,6 +595,45 @@ TARGET_MV_MIN, TARGET_MV_MAX = VOLTAGE_GATES[Chemistry.LIION]["target_mv"]
 # The firmware normalizer's ceiling on the Capacity field (config+0x02). Above
 # it, the value is silently replaced with the chemistry default.
 CAPACITY_MAH_MAX = 10000
+
+# The Capacity field is not only a number the charger records: the run is torn
+# down (alert "capacity limit") the moment the delivered capacity reaches it,
+# measured at exactly 1.0x the value sent on Na-ion, charge and discharge. A
+# cell that holds more than the capacity entered is therefore cut off before its
+# taper. A request can ask for headroom (RunRequest.capacity_headroom), which
+# sends this percentage of the entered capacity, never above the charger's
+# maximum, so such a cell finishes. The entered capacity itself stays the one
+# the run is judged against (percent of rated, the safety timer, the currents).
+CAPACITY_HEADROOM_PERCENT = 120
+
+# The Eneloop chemistry setting makes the charger stop a run at 120% of the
+# capacity it was sent, where every other setting measured stops at the value
+# itself (a charge sent 240 mAh stopped at 288, a discharge sent 120 stopped at
+# 144; the NiMH setting stops at exactly the value sent). That setting already
+# has the headroom, so Configure's box starts unticked for it, and its note
+# says what the charger will really do.
+CEILING_PERCENT = {Chemistry.ENELOOP: 120}
+
+
+def headroom_default(chemistry) -> bool:
+    """Whether Configure's headroom box starts ticked for `chemistry`."""
+    return chemistry not in CEILING_PERCENT
+
+
+def charger_stops_at_mah(chemistry, sent_mah: int) -> int:
+    """Where the charger ends a run that was sent `sent_mah` as its capacity."""
+    return (sent_mah * CEILING_PERCENT.get(chemistry, 100) + 50) // 100
+
+
+def capacity_limit_mah(capacity_mah: int, headroom: bool) -> int:
+    """The value that goes in the packet's Capacity field for an entered
+    `capacity_mah`: the entered capacity, or with `headroom`
+    CAPACITY_HEADROOM_PERCENT of it rounded to a whole mAh and never above
+    CAPACITY_MAH_MAX. One place, so what Configure shows and what is sent agree."""
+    if not headroom:
+        return capacity_mah
+    return min((capacity_mah * CAPACITY_HEADROOM_PERCENT + 50) // 100,
+               CAPACITY_MAH_MAX)
 
 # The normalizer's fixed bounds on the two run currents (fw 2.02, config +0x54
 # Chg_Cur and +0x68 DChg_Cur). Like every other numeric field, a value outside
@@ -633,12 +682,14 @@ TRICKLE_STEP_MA = 10
 
 # --- Configure's starting values -------------------------------------------
 #
-# What the Configure dialog fills in when a chemistry is chosen. The values are
-# THE CHARGER'S OWN: read off the MC5000's front panel (CHARGE SETTINGS pages,
-# slot 1) for Li-ion Charge/Discharge/Storage and for NiMH and
-# Eneloop (Std AA) Charge/Discharge, and checked where they overlap against the
-# manual's "Battery Voltage" table (target and cut-off voltages) and the
-# firmware's own default table (every cut-off below is CHEMISTRY_DEFAULTS).
+# What the Configure dialog fills in when a chemistry is chosen. The capacity
+# and currents are THE CHARGER'S OWN: read off the MC5000's front panel (CHARGE
+# SETTINGS pages, slot 1) for Li-ion Charge/Discharge/Storage, for NiMH and
+# Eneloop (Std AA) Charge/Discharge, and for LiFePO4, LTO and Na-ion
+# Charge/Discharge, and checked where they overlap against the manual's "Battery
+# Voltage" table (target and cut-off voltages) and the firmware's own default
+# table (CHEMISTRY_DEFAULTS). The one place a starting VOLTAGE differs from the
+# charger's default is STARTING_CUTOFF_MV / STARTING_TARGET_MV below.
 # The panel was not factory-reset first, so "default" means what an untouched
 # page showed; the values are round and the manual's Li-ion walkthrough screen
 # shows the same 5000 mAh / 3.00 A.
@@ -659,6 +710,11 @@ TRICKLE_STEP_MA = 10
 #    its one current both ways, as before the Advanced section existed.
 #  * Nickel charge has no charge cut-off current on the panel, and a nickel
 #    discharge's D cut-off current is the 100 mA the app already sends.
+#  * LiFePO4, LTO and Na-ion have a Charge, a Storage and a Discharge page like
+#    Li-ion's (Cycle stays monitor-only for them). The
+#    panel's defaults suit a big cell and are above some datasheet limits (Na-ion
+#    2.00 A against a 1C of 1.3 A on the usual 1300 mAh 18650), which is why the
+#    currents are derived from the capacity entered, below.
 CONFIGURE_DEFAULTS = {
     Chemistry.LIION: {
         "capacity_mah": 5000,
@@ -673,7 +729,52 @@ CONFIGURE_DEFAULTS = {
         "capacity_mah": 2000,
         "current_ma": {Mode.CHARGE: 1000, Mode.DISCHARGE: 1000},
     },
+    Chemistry.LIFEPO4: {
+        "capacity_mah": 5000,
+        "current_ma": {Mode.CHARGE: 3000, Mode.DISCHARGE: 2000,
+                       Mode.STORAGE: 3000},
+    },
+    Chemistry.LTO: {
+        "capacity_mah": 3000,
+        "current_ma": {Mode.CHARGE: 1000, Mode.DISCHARGE: 1000,
+                       Mode.STORAGE: 1000},
+    },
+    Chemistry.NAION: {
+        "capacity_mah": 5000,
+        "current_ma": {Mode.CHARGE: 2000, Mode.DISCHARGE: 2000,
+                       Mode.STORAGE: 2000},
+    },
 }
+
+# Where Configure's starting voltage deliberately differs from the charger's own
+# default (protocol.CHEMISTRY_DEFAULTS), and why. Everything not listed starts at
+# the charger's default. Each value sits inside the firmware's window for its
+# chemistry (protocol.VOLTAGE_GATES), because a value outside it is silently
+# replaced.
+#  * LiFePO4 discharge end 2600 mV: the lowest the panel offers. The usual
+#    datasheet end of discharge (2.0 V) is below it, so the charger cannot take
+#    the cell that deep; the panel's own default (2900 mV) leaves most of a
+#    capacity test undone.
+#  * LTO discharge end 1500 mV and Na-ion 1500 mV: the datasheets' end of
+#    discharge, which is also the lowest the panel offers (the panel defaults,
+#    1800 and 2000 mV, stop earlier).
+#  * LTO charge target 2800 mV: the datasheet's charge limit. The panel's own
+#    default (2850 mV) is above it. A target equal to the charger's default is
+#    left to the charger, so this one is sent.
+STARTING_CUTOFF_MV = {
+    Chemistry.LIFEPO4: 2600,
+    Chemistry.LTO: 1500,
+    Chemistry.NAION: 1500,
+}
+STARTING_TARGET_MV = {
+    Chemistry.LTO: 2800,
+}
+
+
+def starting_cutoff_mv(chemistry) -> int:
+    """The discharge cut-off Configure starts a chemistry at."""
+    return STARTING_CUTOFF_MV.get(
+        chemistry, CHEMISTRY_DEFAULTS[chemistry]["cutoff_mv"])
 
 
 # --- Configure's starting CURRENTS: worked out from the capacity ---------------
@@ -696,6 +797,14 @@ CONFIGURE_DEFAULTS = {
 #    standard charge is a slow 0.1C for 16 h, which this is not).
 #  * NiMH / Eneloop DISCHARGE 0.2C: the rate nickel-metal-hydride rated capacity
 #    is specified at (IEC 61951-2, 0.2 It A).
+#  * LiFePO4 CHARGE 0.2C / DISCHARGE 0.5C: the standard rates on the cell
+#    datasheets these were set from (a typical LiFePO4 18650 lists standard
+#    charge 0.2C and standard discharge 0.5C).
+#  * LTO CHARGE and DISCHARGE 0.5C: gentler than the 1C an LTO datasheet calls
+#    standard, since LTO accepts far more current than the other chemistries and
+#    half of that is the rate run on the bench.
+#  * Na-ion CHARGE and DISCHARGE 0.5C: the standard rate on Na-ion 18650
+#    datasheets, whose maximum charge current is only 1C.
 #  * Li-ion STORAGE: each leg is the same
 #    operation as the plain run, so the charge leg (the main Current field) is
 #    0.5C and the discharge leg (the first Advanced row) is 0.2C, each capped at
@@ -708,12 +817,24 @@ CONFIGURE_DEFAULTS = {
 # 1149).
 CHARGE_RATE = (1, 2)            # 0.5C as a fraction, so the maths is exact
 DISCHARGE_RATE = (1, 5)         # 0.2C
+# (charge, discharge) for the chemistries that differ from the two above.
+CHEMISTRY_RATES = {
+    Chemistry.LIFEPO4: ((1, 5), (1, 2)),
+    Chemistry.LTO: ((1, 2), (1, 2)),
+    Chemistry.NAION: ((1, 2), (1, 2)),
+}
 CURRENT_STEP_MA = 10
 
 
+def rates_for(chemistry):
+    """(charge, discharge) as (numerator, denominator) fractions of C."""
+    return CHEMISTRY_RATES.get(chemistry, (CHARGE_RATE, DISCHARGE_RATE))
+
+
 def derive_current_ma(chemistry, mode, capacity_mah) -> int | None:
-    """The starting current for `mode` on a cell of `capacity_mah`: 0.5C to
-    charge, 0.2C to discharge, rounded to the nearest CURRENT_STEP_MA, never
+    """The starting current for `mode` on a cell of `capacity_mah`: the
+    chemistry's charge or discharge rate (0.5C / 0.2C unless CHEMISTRY_RATES
+    says otherwise), rounded to the nearest CURRENT_STEP_MA, never
     below one step and never above the panel's own default for that chemistry
     and action. For Storage this is the CHARGE leg (the main Current field); the
     discharge leg is derive_storage_discharge_ma. None where there is nothing
@@ -722,8 +843,9 @@ def derive_current_ma(chemistry, mode, capacity_mah) -> int | None:
     row = CONFIGURE_DEFAULTS.get(chemistry)
     if row is None or capacity_mah is None or capacity_mah <= 0:
         return None
-    num, den = {Mode.CHARGE: CHARGE_RATE, Mode.STORAGE: CHARGE_RATE,
-                Mode.DISCHARGE: DISCHARGE_RATE}.get(mode, (None, None))
+    charge_rate, discharge_rate = rates_for(chemistry)
+    num, den = {Mode.CHARGE: charge_rate, Mode.STORAGE: charge_rate,
+                Mode.DISCHARGE: discharge_rate}.get(mode, (None, None))
     cap = row["current_ma"].get(mode)
     if num is None or cap is None:
         return None
@@ -741,7 +863,8 @@ def derive_storage_discharge_ma(chemistry, capacity_mah) -> int | None:
             .get(Mode.STORAGE) is None):
         return None
     got = derive_current_ma(chemistry, Mode.DISCHARGE, capacity_mah)
-    return None if got is None else min(got, DISCHARGE_CURRENT_MA_DEFAULT)
+    return None if got is None else min(
+        got, storage_discharge_default_ma(chemistry))
 
 
 def configure_defaults(chemistry, mode) -> dict | None:
@@ -753,7 +876,7 @@ def configure_defaults(chemistry, mode) -> dict | None:
         return None
     return {"current_ma": row["current_ma"][mode],
             "capacity_mah": row["capacity_mah"],
-            "cutoff_mv": CHEMISTRY_DEFAULTS[chemistry]["cutoff_mv"]}
+            "cutoff_mv": starting_cutoff_mv(chemistry)}
 
 
 # Safety-timer rule. minutes = capacity / current x 60 x margin, rounded UP to
@@ -808,6 +931,26 @@ def c_rate_warning(mode, current_ma, capacity_mah) -> str | None:
             f"(1C is {capacity_mah} mA). Check your cell's datasheet.")
 
 
+# The panel asks for confirmation when a Na-ion charge target is set above this
+# ("Cutoff Above 4.00V Risks Overheating, Fire, or Explosion. Continue?"). A
+# target sent over Bluetooth skips that question, so Configure says it instead.
+NAION_PANEL_CONFIRM_MV = 4000
+
+
+def target_warning(chemistry, mode, target_mv) -> str | None:
+    """A plain warning when a Na-ion charge target is above the level at which
+    the charger's own panel asks for confirmation, or None. Warns, never
+    refuses: the firmware's window (3200-4150 mV) and the usual 4.1 V datasheet
+    limit both allow it."""
+    if (chemistry is not Chemistry.NAION or mode is not Mode.CHARGE
+            or target_mv is None or target_mv <= NAION_PANEL_CONFIRM_MV):
+        return None
+    return (f"Na-ion target {target_mv} mV is above {NAION_PANEL_CONFIRM_MV} mV. "
+            f"The charger's own panel asks you to confirm anything above that, "
+            f"because it warns of overheating, fire or explosion, and a start "
+            f"over Bluetooth skips that question. Check your cell's datasheet.")
+
+
 # --- The Advanced settings -------------------------------------------------
 #
 # Which of them the charger's own pages show for each chemistry and action (the
@@ -833,6 +976,14 @@ _ADV_NICKEL = {
 }
 
 
+# The keep voltage is offered only where it has been tried over Bluetooth. The
+# firmware reads it for every lithium-class chemistry (protocol.
+# KEEP_VOLTAGE_OVER_BLE), but only Li-ion has been run with one set, so the
+# other chemistries' pages do not show the row. It can still be set at the
+# panel, and SITREP91 will watch and log that run.
+KEEP_VOLTAGE_OFFERED = frozenset({Chemistry.LIION})
+
+
 def advanced_fields(chemistry, mode) -> tuple:
     """The RunRequest field names Configure's Advanced section offers for this
     chemistry and action, in panel order; empty where the charger has none we
@@ -840,7 +991,10 @@ def advanced_fields(chemistry, mode) -> tuple:
     if not control_verified(chemistry, mode):
         return ()
     table = _ADV_NICKEL if chemistry in NICKEL_CHEMISTRIES else _ADV_LIION
-    return table.get(mode, ())
+    fields = table.get(mode, ())
+    if chemistry not in KEEP_VOLTAGE_OFFERED:
+        fields = tuple(f for f in fields if f != "keep_mv")
+    return fields
 
 
 def advanced_defaults(chemistry, mode) -> dict:
@@ -856,14 +1010,32 @@ def advanced_defaults(chemistry, mode) -> dict:
         "trickle_ma": 0,
         "keep_mv": 0,
         "storage_mv": STORAGE_VOLTAGE_MV.get(chemistry, 0),
-        "discharge_current_ma": DISCHARGE_CURRENT_MA_DEFAULT,
+        "discharge_current_ma": storage_discharge_default_ma(chemistry),
     }
     return {name: values[name] for name in advanced_fields(chemistry, mode)}
 
 
-# The panel's Li-ion Storage discharge current. Kept here, beside the Advanced
-# defaults, because Storage is the only place a second current exists.
+def starting_advanced(chemistry, mode) -> dict:
+    """What Configure's Advanced rows start at: the panel's own values
+    (advanced_defaults), except where STARTING_TARGET_MV names another. A value
+    equal to advanced_defaults is left to the charger when the request is
+    built; a different one is sent."""
+    values = advanced_defaults(chemistry, mode)
+    if "target_mv" in values and chemistry in STARTING_TARGET_MV:
+        values["target_mv"] = STARTING_TARGET_MV[chemistry]
+    return values
+
+
+# The panel's Storage discharge current: 2000 mA, except LTO's 1000 mA. Kept
+# here, beside the Advanced defaults, because Storage is the only place a
+# second current exists.
 DISCHARGE_CURRENT_MA_DEFAULT = 2000
+STORAGE_DISCHARGE_MA_DEFAULT = {Chemistry.LTO: 1000}
+
+
+def storage_discharge_default_ma(chemistry) -> int:
+    return STORAGE_DISCHARGE_MA_DEFAULT.get(chemistry,
+                                            DISCHARGE_CURRENT_MA_DEFAULT)
 
 
 @dataclass
@@ -899,6 +1071,16 @@ class RunRequest:
     delta_v_mv: int | None = None
     trickle_ma: int | None = None
     keep_mv: int | None = None
+    # Send CAPACITY_HEADROOM_PERCENT of capacity_mah as the charger's capacity
+    # limit instead of capacity_mah itself. False sends the entered value, which
+    # is what every request built before this field existed did; Configure
+    # offers it as a checkbox that starts ticked.
+    capacity_headroom: bool = False
+
+    def capacity_limit_mah(self) -> int:
+        """The value that goes in the packet's Capacity field (see the module
+        function of the same name)."""
+        return capacity_limit_mah(self.capacity_mah, self.capacity_headroom)
 
     def problem(self) -> str | None:
         """Why this must not be sent, or None if it is safe to build."""
@@ -925,13 +1107,13 @@ class RunRequest:
         if self.capacity_mah > CAPACITY_MAH_MAX:
             # Same silent-substitution trap as the voltages, and this field is
             # not just metadata: the charger derives a capacity ceiling from it
-            # (runtime+0x1c, 1.2x rated on one branch) and TEARS THE SLOT DOWN
-            # when delivered capacity passes it. A wrong value here ends runs.
+            # (runtime+0x1c) and TEARS THE SLOT DOWN when delivered capacity
+            # reaches it. A wrong value here ends runs.
             return (f"rated capacity {self.capacity_mah}mAh is above the "
                     f"{CAPACITY_MAH_MAX}mAh the charger accepts. Out-of-range "
                     f"values are SILENTLY replaced with a per-chemistry default "
                     f"by the firmware, and the charger stops a run once "
-                    f"delivered capacity passes ~1.2x whatever it ends up "
+                    f"delivered capacity reaches whatever it ends up "
                     f"holding - so this would cut the run short.")
         # Storage with a named discharge current charges at current_ma and
         # discharges at that one, so each has its own limit; without one it
@@ -1146,7 +1328,7 @@ def build_start_packets(slots: list[int], req: RunRequest) -> list[tuple[int, by
                 (req.discharge_current_ma or req.current_ma)
                 if req.mode is Mode.STORAGE else
                 req.current_ma if req.mode is Mode.DISCHARGE else 0),
-            capacity_mah=req.capacity_mah,
+            capacity_mah=req.capacity_limit_mah(),
             cutoff_timer_min=req.safety_timer_min,
             **({"cutoff_mv": req.cutoff_mv} if req.cutoff_mv else {}),
             **({"target_mv": req.target_mv} if req.target_mv else {}),
@@ -1504,6 +1686,10 @@ class Capture:
         # A plain-language warning while the charger looks stuck holding a
         # stale link (see run_capture), else None. Front ends display it.
         self.stale_link_warning: str | None = None
+        # Likewise while the PC has no usable Bluetooth adapter (a USB dongle
+        # or its hub lost power, the radio is off), else None. Separate from
+        # the stale-link warning because the cure is different.
+        self.adapter_warning: str | None = None
         # BLE address of the charger, set by run_capture. Keys the per-charger
         # firmware record in settings.ini.
         self.address: str | None = None
@@ -2491,6 +2677,11 @@ class Capture:
             "mode": req.mode.name.lower() if req is not None else rc.mode,
             "current_ma": cfg("current_ma"),
             "capacity_mah": cfg("capacity_mah"),
+            # What the charger was told its capacity limit is: capacity_mah, or
+            # more when headroom was asked for. null for a run this program did
+            # not start.
+            "capacity_limit_mah": (req.capacity_limit_mah()
+                                   if req is not None else None),
             "safety_timer_min": cfg("safety_timer_min"),
             "cutoff_mv": cfg("cutoff_mv"),
             "target_mv": cfg("target_mv"),
@@ -2960,8 +3151,8 @@ async def send_all_stop(client, char, cap, log) -> bool:
 # The pre-flight arms send the run's OWN config, unmodified.
 #
 # An earlier version sent a 1 mAh rated capacity as a tight backstop, since the
-# charger derives a termination ceiling from capacity_mah (runtime+0x1c, ~1.2x
-# rated). It worked as a backstop and broke the run: sent 0.6 s after the
+# charger derives a termination ceiling from capacity_mah (runtime+0x1c). It
+# worked as a backstop and broke the run: sent 0.6 s after the
 # pre-flight's last per-slot stop, the REAL config's capacity did not take, the
 # slot kept the 1 mAh ceiling, and the actual run was torn down after 15 s at
 # 1 mAh with alert 'capacity limit' (seen on the bench). A config
@@ -4157,6 +4348,7 @@ async def run_capture(cap: Capture, opts, address: str | None = None,
     reason = "stopped"
     attempt = 0
     not_found = 0       # consecutive "device not found" reconnect failures
+    no_adapter = 0      # consecutive "no Bluetooth adapter" failures
     while True:
         attempt += 1
         if attempt > 1:
@@ -4182,6 +4374,26 @@ async def run_capture(cap: Capture, opts, address: str | None = None,
             log(f"session raised {type(e).__name__}: {e}")
             reason = "disconnected"
             error = e
+
+        # No Bluetooth adapter is its own situation with its own cure (replug
+        # the dongle, power its hub, turn Bluetooth on), and the bare retry
+        # line says nothing about it, so the window is told after
+        # NO_ADAPTER_AFTER attempts in a row.
+        if isinstance(error, BleakBluetoothNotAvailableError):
+            no_adapter += 1
+            if no_adapter == NO_ADAPTER_AFTER:
+                cap.adapter_warning = no_adapter_message()
+                for line in cap.adapter_warning.split("\n"):
+                    log(f"!!! {line}")
+            elif no_adapter > NO_ADAPTER_AFTER and no_adapter % 100 == 0:
+                log(f"!!! still no Bluetooth adapter after {no_adapter} "
+                    f"attempts (see above)")
+        else:
+            if getattr(cap, "adapter_warning", None):
+                cap.adapter_warning = None
+                log("a Bluetooth adapter is back; the no-adapter warning no "
+                    "longer applies")
+            no_adapter = 0
 
         # A reconnect GAP is a lost link: a session that got as far as
         # receiving data and then dropped. A retry that never connected is not
@@ -4221,6 +4433,8 @@ async def run_capture(cap: Capture, opts, address: str | None = None,
         what = {"disconnected": "connection lost",
                 "no-device": "charger not found"}.get(
                     reason, f"connection problem ({reason})")
+        if isinstance(error, BleakBluetoothNotAvailableError):
+            what = "no Bluetooth adapter"
         log(f"{what}; retrying in 3s")
         await asyncio.sleep(3.0)
     return reason
@@ -4265,6 +4479,26 @@ def stale_link_message(attempts: int) -> str:
         f"the charger to be advertising, and it is not.\n"
         f"(If the charger is simply switched off or out of range, switch it "
         f"on or move closer instead.) Still retrying.")
+
+
+def no_adapter_message() -> str:
+    """
+    What to tell the user when the PC has stopped offering a Bluetooth adapter
+    in the middle of a capture (measured: a USB dongle on a hub that lost
+    power; Windows raises the same error for a radio that is switched off).
+    A dongle replug recovered on its own both times it was tried, so this
+    promises a reconnect once an adapter is back and nothing more.
+    """
+    return (
+        "This PC has no Bluetooth adapter available, or Bluetooth is "
+        "switched off, so the charger cannot be reached.\n"
+        "If the adapter is a USB dongle, unplug it and plug it back in, and "
+        "check that whatever it is plugged into (a USB hub, say) has power. "
+        "Otherwise turn Bluetooth on.\n"
+        "Nothing is being recorded meanwhile; a run already going on the "
+        "charger carries on by itself under its safety timer.\n"
+        "SITREP91 keeps trying and reconnects by itself when an adapter is "
+        "back.")
 
 
 def resolve_start_args(args) -> str | None:

@@ -125,3 +125,34 @@ with open(_new_path, encoding="utf-8") as _fh:
 assert _saved.get("product_code") == "100214" and "serial" not in _saved, _saved
 assert Fingerprint.builtin("2.02").product_code == "100214"
 print("  PASS: old 'serial' key loads as product_code; saves use product_code")
+
+banner("10. a new run on a finished slot is NOT 'elapsed went backward'")
+#
+# A run that ends normally leaves its counters showing the end (current 0,
+# elapsed intact). The next run on that slot starts at elapsed 1, which used
+# to be flagged as the counter running backward, and the card showed "this run
+# is suspect" on a perfectly good run.
+def frame_with(current_ma, seconds):
+    """A GOOD frame with current (bytes 4-5) and 32-bit elapsed (12-15) set."""
+    f = bytearray(GOOD[0])
+    f[4:6] = current_ma.to_bytes(2, "big")
+    f[12:16] = seconds.to_bytes(4, "big")
+    f[-1] = sum(f[2:-1]) % 256
+    return bytes(f)
+
+def backward_flagged(results):
+    return [m for r in results for m in r.messages if "went backward" in m]
+
+# finished slot (current 0, elapsed 5000), then a new run's first frames
+v = FrameValidator(fp)
+seen = [v.check(frame_with(0, 5000)), v.check(frame_with(0, 1)),
+        v.check(frame_with(500, 3)), v.check(frame_with(500, 5))]
+assert not backward_flagged(seen), backward_flagged(seen)
+assert all(r.severity != "warn" for r in seen), [r.messages for r in seen]
+print("  PASS: new run after a finished one raises no warning")
+
+# a LIVE run whose counter really runs backward is still caught
+v = FrameValidator(fp)
+seen = [v.check(frame_with(500, 5000)), v.check(frame_with(500, 4000))]
+assert backward_flagged(seen), "a live run's counter going backward must still warn"
+print("  PASS: a live run's counter running backward still warns")

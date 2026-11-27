@@ -356,8 +356,12 @@ class FrameValidator:
         # --- 4. continuity against the previous frame for this slot ---
         prev = self._last_by_slot.get(st.slot)
         if prev is not None:
-            # elapsed running backward (other than a reset to 0) is suspicious
-            if 0 < st.elapsed_seconds < prev.elapsed_seconds:
+            # Elapsed running backward (other than a reset to 0) is suspicious
+            # in a run that is live. A slot whose last frame carried no current
+            # is finished or resting, with its counters still showing the end,
+            # and a lower elapsed there is a NEW run starting on the slot.
+            if (0 < st.elapsed_seconds < prev.elapsed_seconds
+                    and prev.current_ma > 0):
                 escalate(
                     "warn",
                     f"S{st.slot} elapsed went backward "

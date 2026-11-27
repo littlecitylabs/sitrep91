@@ -775,6 +775,8 @@ EXPECTED_META_KEYS = {
     # The Advanced section: -dV, trickle and keep voltage. Additive -
     # null when the charger's default was used, absent from older runs.
     "delta_v_mv", "trickle_ma", "keep_mv",
+    # The capacity limit actually sent (capacity_mah, or more with headroom).
+    "capacity_limit_mah",
 }
 assert_true("meta.json has exactly the expected keys",
             set(m) == EXPECTED_META_KEYS,
@@ -1966,6 +1968,38 @@ _run_capture_with(_brief, watch=lambda c: _bseen.append(c.stale_link_warning))
 assert_true("a short not-found run below the threshold does not warn",
             not any(_bseen), str(_bseen))
 
+# A dongle whose hub lost power: 3,300 retries behind a bare "connection lost"
+# line. The window must be told after NO_ADAPTER_AFTER in a row, the log must
+# say so, and it must clear when an adapter comes back.
+_gone = ([_Up(OSError("Operation aborted"))]
+         + [_no_adapter()] * (capture.NO_ADAPTER_AFTER + 3) + [_Up("done")])
+_aseen = []
+cap_a = _fresh_cap()
+reason, _, _, log_a = _run_capture_with(
+    _gone, cap=cap_a,
+    watch=lambda c: _aseen.append(getattr(c, "adapter_warning", None)))
+_afirst = next((i for i, w in enumerate(_aseen) if w), None)
+assert_true(f"the no-adapter warning fires on consecutive failure number "
+            f"{capture.NO_ADAPTER_AFTER}",
+            _afirst == capture.NO_ADAPTER_AFTER, str(_aseen))
+assert_true("...it tells the user what to do, in the log too",
+            "USB hub" in log_a and "!!! " in log_a, log_a[-300:])
+assert_true("...the retry line names the cause",
+            "no Bluetooth adapter; retrying in 3s" in log_a)
+assert_true("...it stands while the adapter is missing",
+            all(_aseen[capture.NO_ADAPTER_AFTER:]), str(_aseen))
+assert_true("...and clears when the adapter is back",
+            cap_a.adapter_warning is None and reason == "done"
+            and "adapter is back" in log_a)
+assert_true("...and does not touch the stale-link warning",
+            cap_a.stale_link_warning is None)
+_one = [_Up(OSError("aborted")), _no_adapter(), _Up("done")]
+_oseen = []
+_run_capture_with(_one, watch=lambda c: _oseen.append(
+    getattr(c, "adapter_warning", None)))
+assert_true("a single missed adapter does not raise the warning",
+            not any(_oseen), str(_oseen))
+
 _mixed = ([_Up(OSError("aborted"))]
           + [_not_found(), _not_found(), _no_adapter()] * 4 + [_Up("done")])
 _mseen = []
@@ -2218,7 +2252,7 @@ assert_true("...and the fingerprint calls it product_code, not serial",
             and "serial" not in dm2["protocol_fingerprint"],
             str(dm2["protocol_fingerprint"].get("product_code")))
 assert_true("meta.json records which version of the app recorded the run",
-            dm2.get("app_version") == capture.APP_VERSION == "1.0.0",
+            dm2.get("app_version") == capture.APP_VERSION == "1.1.0",
             str(dm2.get("app_version")))
 assert_true("an info frame is not a sample",
             rows_after_info == 0, f"{rows_after_info} rows")
@@ -3622,7 +3656,7 @@ assert_true("a derived storage pair is always acceptable to "
                 for cap in (100, 800, 3400, 10000)))
 assert_true("...nor for a monitor-only chemistry",
             _dcm(_Cd.NICD, _Md.CHARGE, 2000) is None
-            and _dcm(_Cd.LIFEPO4, _Md.CHARGE, 2000) is None)
+            and _dcm(_Cd.LIION_HV, _Md.CHARGE, 2000) is None)
 assert_true("a derived current is always acceptable to RunRequest.problem()",
             all(capture.RunRequest(
                 mode=m, chemistry=c, current_ma=_dcm(c, m, cap),
@@ -4086,6 +4120,13 @@ assert_true("a replaced run says so; the one still open takes the session's end"
 # Runs recorded before this still hold "profile": null - readers must cope.
 assert_true("meta.json has no 'profile' key in v1",
             "profile" not in m_r1 and "profile" not in m, str(sorted(m_r1)))
+assert_true("meta.json records the capacity limit actually sent beside the "
+            "entered capacity (equal here: no headroom asked); an external run "
+            "has none",
+            m_r1["capacity_limit_mah"] == 3000 and m_r1["capacity_mah"] == 3000
+            and m_r1["config"]["capacity_headroom"] is False
+            and "capacity_limit_mah" in m and m["capacity_limit_mah"] is None,
+            str((m_r1.get("capacity_limit_mah"), m.get("capacity_limit_mah"))))
 
 # Groups: the members' folders share a timestamp; meta.json names the group.
 with tempfile.TemporaryDirectory() as tmp:
@@ -4459,6 +4500,9 @@ _ALLOWED = {
     Chemistry.LIION: {Mode.CHARGE, Mode.DISCHARGE, Mode.STORAGE},
     Chemistry.NIMH: {Mode.CHARGE, Mode.DISCHARGE},
     Chemistry.ENELOOP: {Mode.CHARGE, Mode.DISCHARGE},
+    Chemistry.LIFEPO4: {Mode.CHARGE, Mode.DISCHARGE, Mode.STORAGE},
+    Chemistry.LTO: {Mode.CHARGE, Mode.DISCHARGE, Mode.STORAGE},
+    Chemistry.NAION: {Mode.CHARGE, Mode.DISCHARGE, Mode.STORAGE},
 }
 assert_true("the table holds exactly the verified chemistries",
             set(capture.VERIFIED_CONTROL) == set(_ALLOWED),
@@ -4479,28 +4523,33 @@ assert_true("every verified combination is accepted",
 assert_true("control_verified agrees with the table",
             capture.control_verified(Chemistry.LIION, Mode.STORAGE)
             and not capture.control_verified(Chemistry.NIMH, Mode.STORAGE)
-            and not capture.control_verified(Chemistry.LIFEPO4, Mode.DISCHARGE))
+            and capture.control_verified(Chemistry.LIFEPO4, Mode.DISCHARGE)
+            and capture.control_verified(Chemistry.LIFEPO4, Mode.STORAGE)
+            and capture.control_verified(Chemistry.NAION, Mode.STORAGE)
+            and not capture.control_verified(Chemistry.LTO, Mode.CYCLE))
 
-for _c in (Chemistry.LIION_HV, Chemistry.LIFEPO4, Chemistry.NICD,
-           Chemistry.NIZN, Chemistry.RAM, Chemistry.LTO, Chemistry.NAION):
+for _c in (Chemistry.LIION_HV, Chemistry.NICD, Chemistry.NIZN, Chemistry.RAM):
     _p = _wl_req(_c, Mode.DISCHARGE).problem()
     assert_true(f"{_c.name.lower()} is monitor-only, in plain words",
                 _p is not None and "monitor-only" in _p
                 and "front panel" in _p, str(_p))
-_p = _wl_req(Chemistry.LIFEPO4, Mode.CHARGE).problem()
+_p = _wl_req(Chemistry.LIION_HV, Mode.CHARGE).problem()
 assert_true("the refusal lists what IS allowed, from the table",
             "liion (charge, discharge, storage)" in _p
             and "nimh (charge, discharge)" in _p
-            and "eneloop (charge, discharge)" in _p, str(_p))
+            and "eneloop (charge, discharge)" in _p
+            and "lifepo4 (charge, discharge, storage)" in _p
+            and "lto (charge, discharge, storage)" in _p
+            and "naion (charge, discharge, storage)" in _p, str(_p))
 assert_true("nickel storage is not a verified combination",
             "monitor-only" in (_wl_req(Chemistry.NIMH, Mode.STORAGE).problem() or ""))
 assert_true("cycle is still refused outright (its own, older reason)",
             _wl_req(Chemistry.LIION, Mode.CYCLE).problem() is not None)
 assert_true("the monitor-only message names the chemistry and mode",
-            capture.monitor_only_message(Chemistry.LIFEPO4, Mode.CHARGE)
-            .startswith("lifepo4 charge is monitor-only"))
+            capture.monitor_only_message(Chemistry.LIION_HV, Mode.CHARGE)
+            .startswith("liionhv charge is monitor-only"))
 assert_true("...and does not point at ROADMAP.md (the CLI and logs use it too)",
-            "ROADMAP" not in capture.monitor_only_message(Chemistry.LIFEPO4))
+            "ROADMAP" not in capture.monitor_only_message(Chemistry.LIION_HV))
 
 # ROADMAP.md's table is the user-facing copy of VERIFIED_CONTROL, so it must not
 # drift from it. The file is looked for at the repo root and in
@@ -4535,11 +4584,11 @@ else:
     assert_true("ROADMAP.md says 'verified' exactly where VERIFIED_CONTROL allows",
                 not _rm_bad, "; ".join(_rm_bad))
 
-_lf = _wl_req(Chemistry.LIFEPO4, Mode.DISCHARGE)
+_lf = _wl_req(Chemistry.NIMH, Mode.STORAGE)
 assert_true("an unverified combination is refused as monitor-only",
             "monitor-only" in (_lf.problem() or ""), str(_lf.problem()))
 try:
-    _wl_req(Chemistry.LIFEPO4, Mode.DISCHARGE, allow_unverified=True)
+    _wl_req(Chemistry.NIMH, Mode.STORAGE, allow_unverified=True)
     _took = True
 except TypeError:
     _took = False
@@ -4549,7 +4598,7 @@ assert_true("...and there is no argument that changes that", not _took)
 _BenchClient.temp, _BenchClient.foreign, _BenchClient.info = 33, {}, True
 with tempfile.TemporaryDirectory() as tmp:
     cap_wr, reason_wr, client_wr = _bench_session(
-        tmp, "AA:BB:CC:00:60:01", start="discharge", chemistry="lifepo4",
+        tmp, "AA:BB:CC:00:60:01", start="discharge", chemistry="liionhv",
         cutoff_mv=None)
 assert_true("starting a monitor-only chemistry is refused by the session",
             reason_wr == "refused", str(reason_wr))
@@ -4878,7 +4927,8 @@ def _explicit_defaults_req(chem, mode, **extra):
 assert_true("pre-filled panel defaults, sent explicitly, are byte-identical to "
             "sending nothing - so showing them in the dialog changes no packet",
             all(_apkt(_explicit_defaults_req(c, m)) == _apkt(
-                _areq(m, c, **({"discharge_current_ma": 2000}
+                _areq(m, c, **({"discharge_current_ma":
+                                capture.storage_discharge_default_ma(c)}
                                if m is _ST else {})))
                 for c, row in capture.VERIFIED_CONTROL.items() for m in row))
 assert_true("every chemistry and action's explicit defaults pass problem()",
@@ -5313,6 +5363,298 @@ _p = subprocess.run([sys.executable, str(_here18), "--start", "discharge",
 assert_true("the command itself exits 2 naming --capacity, before any scan",
             _p.returncode == 2 and "--capacity" in _p.stdout,
             f"{_p.returncode} {_p.stdout[-200:]} {_p.stderr[-200:]}")
+
+print()
+print("--- chemistry expansion: LiFePO4, LTO and Na-ion (charge, discharge) ---")
+
+_LF, _LT, _NA = Chemistry.LIFEPO4, Chemistry.LTO, Chemistry.NAION
+_new3 = (_LF, _LT, _NA)
+
+assert_true("the three are startable for charge, discharge and storage, and for "
+            "nothing else",
+            all(capture.control_verified(c, Mode.CHARGE)
+                and capture.control_verified(c, Mode.DISCHARGE)
+                and capture.control_verified(c, Mode.STORAGE)
+                and not capture.control_verified(c, Mode.CYCLE)
+                and not capture.control_verified(c, Mode.REFRESH)
+                and not capture.control_verified(c, Mode.BREAK_IN)
+                for c in _new3))
+assert_true("Li-ion HV, NiCd, NiZn and RAM stay monitor-only in every mode",
+            not any(capture.control_verified(c, m)
+                    for c in (Chemistry.LIION_HV, Chemistry.NICD,
+                              Chemistry.NIZN, Chemistry.RAM)
+                    for m in Mode))
+assert_true("a Cycle request on the new chemistries is refused",
+            all(_wl_req(c, Mode.CYCLE).problem() is not None for c in _new3))
+assert_true("the mode bytes are the lithium ones: charge 0, discharge 2",
+            all(_wl_req(c, Mode.CHARGE).mode_byte() == 0
+                and _wl_req(c, Mode.DISCHARGE).mode_byte() == 2
+                for c in _new3))
+
+# Rates. Each is what the datasheet calls the standard rate and what was run on
+# the bench: LiFePO4 0.2C charge / 0.5C discharge, LTO and Na-ion 0.5C both ways.
+_NEW_CASES = [
+    # chemistry, mode, capacity, expected
+    (_LF, Mode.CHARGE, 1800, 360),
+    (_LF, Mode.DISCHARGE, 1800, 900),
+    (_LF, Mode.CHARGE, 5000, 1000),
+    (_LF, Mode.CHARGE, 10000, 2000),
+    (_LF, Mode.DISCHARGE, 5000, 2000),         # 0.5C = 2500, held at the panel's 2000
+    (_LF, Mode.CHARGE, 100, 50),               # 0.2C = 20, held at the panel's lowest
+    (_LT, Mode.CHARGE, 1500, 750),
+    (_LT, Mode.DISCHARGE, 1500, 750),
+    (_LT, Mode.CHARGE, 3000, 1000),            # 0.5C = 1500, held at the panel's 1000
+    (_LT, Mode.DISCHARGE, 3000, 1000),
+    (_NA, Mode.CHARGE, 1300, 650),
+    (_NA, Mode.DISCHARGE, 1300, 650),
+    (_NA, Mode.CHARGE, 5000, 2000),            # 0.5C = 2500, held at the panel's 2000
+    (_NA, Mode.DISCHARGE, 5000, 2000),
+    (_NA, Mode.CHARGE, 100, 50),
+]
+_bad = [(c.name, m.name, cap, want, capture.derive_current_ma(c, m, cap))
+        for c, m, cap, want in _NEW_CASES
+        if capture.derive_current_ma(c, m, cap) != want]
+assert_true("each new chemistry derives its own rate, capped at the panel's default "
+            "and raised to the 50 mA lowest", not _bad, str(_bad))
+assert_true("the headroom box starts ticked everywhere except the Eneloop "
+            "setting, whose ceiling is 120% of what is sent",
+            capture.headroom_default(Chemistry.NIMH)
+            and capture.headroom_default(Chemistry.LIION)
+            and capture.headroom_default(Chemistry.NAION)
+            and not capture.headroom_default(Chemistry.ENELOOP)
+            and capture.charger_stops_at_mah(Chemistry.ENELOOP, 240) == 288
+            and capture.charger_stops_at_mah(Chemistry.ENELOOP, 120) == 144
+            and capture.charger_stops_at_mah(Chemistry.NIMH, 240) == 240)
+assert_true("Li-ion, NiMH and Eneloop keep 0.5C charge / 0.2C discharge",
+            capture.derive_current_ma(Chemistry.LIION, Mode.CHARGE, 2000) == 1000
+            and capture.derive_current_ma(Chemistry.LIION, Mode.DISCHARGE, 2000) == 400
+            and capture.derive_current_ma(Chemistry.NIMH, Mode.DISCHARGE, 2000) == 400
+            and capture.derive_current_ma(Chemistry.ENELOOP, Mode.CHARGE, 2000) == 1000)
+assert_true("Storage derives the charge leg at the charge rate and the discharge "
+            "leg at the discharge rate, each capped at the panel default",
+            [capture.derive_current_ma(c, Mode.STORAGE, 2000) for c in _new3]
+            == [400, 1000, 1000]
+            and [capture.derive_storage_discharge_ma(c, 2000) for c in _new3]
+            == [1000, 1000, 1000]
+            and [capture.derive_storage_discharge_ma(c, 9000) for c in _new3]
+            == [2000, 1000, 2000])
+assert_true("every derived current is accepted by problem()",
+            all(capture.RunRequest(
+                mode=m, chemistry=c, current_ma=want, capacity_mah=cap,
+                safety_timer_min=240).problem() is None
+                for c, m, cap, want in _NEW_CASES))
+
+# Starting values: the panel's own capacity and currents, the datasheet's ends.
+_cdf = capture.configure_defaults
+assert_true("LiFePO4 starts at 5000 mAh, the panel's 3.00 A charge and 2.00 A "
+            "discharge, and 2600 mV (the lowest the panel allows; the "
+            "datasheet's 2.0 V is below it)",
+            _cdf(_LF, Mode.CHARGE) == dict(current_ma=3000, capacity_mah=5000,
+                                           cutoff_mv=2600)
+            and _cdf(_LF, Mode.DISCHARGE) == dict(current_ma=2000,
+                                                  capacity_mah=5000,
+                                                  cutoff_mv=2600),
+            str(_cdf(_LF, Mode.CHARGE)))
+assert_true("LTO starts at 3000 mAh, 1.00 A both ways, 1500 mV",
+            all(_cdf(_LT, m) == dict(current_ma=1000, capacity_mah=3000,
+                                     cutoff_mv=1500)
+                for m in (Mode.CHARGE, Mode.DISCHARGE)))
+assert_true("Na-ion starts at 5000 mAh, 2.00 A both ways, 1500 mV",
+            all(_cdf(_NA, m) == dict(current_ma=2000, capacity_mah=5000,
+                                     cutoff_mv=1500)
+                for m in (Mode.CHARGE, Mode.DISCHARGE)))
+assert_true("Storage starts at the panel's own capacity and charge current "
+            "(3.00 / 1.00 / 2.00 A), with the same cutoff as Discharge",
+            _cdf(_LF, Mode.STORAGE) == dict(current_ma=3000, capacity_mah=5000,
+                                            cutoff_mv=2600)
+            and _cdf(_LT, Mode.STORAGE) == dict(current_ma=1000,
+                                                capacity_mah=3000, cutoff_mv=1500)
+            and _cdf(_NA, Mode.STORAGE) == dict(current_ma=2000,
+                                                capacity_mah=5000, cutoff_mv=1500))
+assert_true("no starting values for Cycle on the new chemistries",
+            all(_cdf(c, Mode.CYCLE) is None for c in _new3))
+assert_true("every starting cutoff is inside the firmware's window for its "
+            "chemistry (outside it the charger would swap it silently)",
+            all(capture.VOLTAGE_GATES[c]["cutoff_mv"][0]
+                <= _cdf(c, Mode.DISCHARGE)["cutoff_mv"]
+                <= capture.VOLTAGE_GATES[c]["cutoff_mv"][1]
+                for c in capture.CONFIGURE_DEFAULTS))
+assert_true("Li-ion, NiMH and Eneloop still start at the firmware's own cutoffs",
+            all(_cdf(c, Mode.DISCHARGE)["cutoff_mv"]
+                == capture.CHEMISTRY_DEFAULTS[c]["cutoff_mv"]
+                for c in (Chemistry.LIION, Chemistry.NIMH, Chemistry.ENELOOP)))
+assert_true("a starting request for every new combination passes problem()",
+            all(capture.RunRequest(
+                mode=m, chemistry=c, current_ma=d["current_ma"],
+                capacity_mah=d["capacity_mah"], cutoff_mv=d["cutoff_mv"],
+                safety_timer_min=capture.suggest_safety_timer_min(
+                    c, m, d["capacity_mah"], d["current_ma"])[0],
+                **({"discharge_current_ma":
+                    capture.storage_discharge_default_ma(c)}
+                   if m is Mode.STORAGE else {})).problem() is None
+                for c in _new3
+                for m in (Mode.CHARGE, Mode.DISCHARGE, Mode.STORAGE)
+                for d in (_cdf(c, m),)))
+
+_sg = capture.suggest_safety_timer_min
+assert_true("the timer rule for the bench rates (x1.5, rounded up to 10 min)",
+            [_sg(_LF, Mode.CHARGE, 1800, 360), _sg(_LF, Mode.DISCHARGE, 1800, 900),
+             _sg(_LT, Mode.CHARGE, 1500, 750), _sg(_NA, Mode.DISCHARGE, 1300, 650)]
+            == [(450, False), (180, False), (180, False), (180, False)])
+
+# The Advanced rows: the panel's pages, minus a keep voltage never tested here.
+assert_true("charge shows target and C cut-off current; discharge shows D cut-off "
+            "current",
+            all(_adv_fields(c, _CH) == ("target_mv", "charge_cutoff_current_ma")
+                and _adv_fields(c, _DI) == ("discharge_cutoff_current_ma",)
+                for c in _new3), str([_adv_fields(c, _CH) for c in _new3]))
+assert_true("no keep voltage row for them (untested over Bluetooth there); "
+            "Li-ion keeps its own",
+            all("keep_mv" not in _adv_fields(c, m)
+                for c in _new3 for m in (_CH, _DI))
+            and "keep_mv" in _adv_fields(_LI, _CH))
+assert_true("Storage shows storage voltage, the discharge current and both "
+            "cut-off currents, as Li-ion's does; nothing is offered for Cycle",
+            all(_adv_fields(c, _ST) == ("storage_mv", "discharge_current_ma",
+                                        "charge_cutoff_current_ma",
+                                        "discharge_cutoff_current_ma")
+                and _adv_fields(c, Mode.CYCLE) == () for c in _new3))
+assert_true("the panel's storage voltages are 3300 / 2400 / 3500 mV and its "
+            "storage discharge currents 2000 / 1000 / 2000 mA",
+            [_adv_def(c, _ST)["storage_mv"] for c in _new3] == [3300, 2400, 3500]
+            and [_adv_def(c, _ST)["discharge_current_ma"] for c in _new3]
+            == [2000, 1000, 2000])
+assert_true("the panel's target defaults are 3650 / 2850 / 4000 mV",
+            [_adv_def(c, _CH)["target_mv"] for c in _new3] == [3650, 2850, 4000])
+
+# Starting Advanced values: LTO's target starts at the datasheet's 2.80 V while
+# the panel default (what the charger uses when no target is sent) stays 2.85 V.
+_sa = capture.starting_advanced
+assert_true("LTO's charge starts at 2800 mV; LiFePO4 and Na-ion at the panel's "
+            "3650 and 4000",
+            [_sa(c, _CH)["target_mv"] for c in _new3] == [3650, 2800, 4000])
+assert_true("...while advanced_defaults still reports the panel's own 2850",
+            _adv_def(_LT, _CH)["target_mv"] == 2850)
+assert_true("every other starting Advanced value is the panel's, unchanged",
+            all(_sa(c, m) == _adv_def(c, m)
+                for c, row in capture.VERIFIED_CONTROL.items() for m in row
+                if (c, m) != (_LT, _CH)))
+assert_true("an LTO charge at 2800 mV puts 2800 in the target field; "
+            "naming no target leaves the 2850 default there",
+            _apkt(_areq(_CH, _LT, target_mv=2800))[11:13] == bytes([2800 >> 8, 2800 & 0xFF])
+            and _apkt(_areq(_CH, _LT))[11:13] == bytes([2850 >> 8, 2850 & 0xFF]))
+assert_true("every starting Advanced request passes problem()",
+            all(_areq(m, c, **_sa(c, m)).problem() is None
+                for c, row in capture.VERIFIED_CONTROL.items() for m in row
+                if m is not _ST),
+            str([(c.name, m.name) for c, row in capture.VERIFIED_CONTROL.items()
+                 for m in row if m is not _ST
+                 and _areq(m, c, **_sa(c, m)).problem()]))
+
+# The firmware's windows still bound every field, per chemistry.
+_range_case("Na-ion target voltage",
+            lambda v: _areq(_CH, _NA, target_mv=v), (3200, 4000, 4150),
+            (3199, 4151), "3200-4150mV")
+_range_case("LTO target voltage",
+            lambda v: _areq(_CH, _LT, target_mv=v), (2600, 2800, 2900),
+            (2599, 2901), "2600-2900mV")
+_range_case("LiFePO4 target voltage",
+            lambda v: _areq(_CH, _LF, target_mv=v), (3580, 3650, 3700),
+            (3579, 3701), "3580-3700mV")
+_range_case("LiFePO4 discharge cutoff",
+            lambda v: _areq(_DI, _LF, cutoff_mv=v), (2600, 2900, 3000),
+            (2599, 3001), "2600-3000mV")
+_range_case("LTO discharge cutoff",
+            lambda v: _areq(_DI, _LT, cutoff_mv=v), (1500, 1800, 2300),
+            (1499, 2301), "1500-2300mV")
+_range_case("Na-ion discharge cutoff",
+            lambda v: _areq(_DI, _NA, cutoff_mv=v), (1500, 2000, 3500),
+            (1499, 3501), "1500-3500mV")
+assert_true("a Li-ion cutoff carried onto the new chemistries is refused, not "
+            "silently swapped (3200 is outside LTO's window)",
+            "1500-2300mV" in (_areq(_DI, _LT, cutoff_mv=3200).problem() or ""))
+
+# Na-ion above 4.00 V: the panel asks "Continue?"; a Bluetooth start does not.
+_tw = capture.target_warning
+assert_true("no warning at the panel's own 4000 mV, with no target, on a "
+            "discharge, or on another chemistry",
+            _tw(_NA, _CH, 4000) is None and _tw(_NA, _CH, None) is None
+            and _tw(_NA, _DI, 4100) is None and _tw(_LI, _CH, 4200) is None
+            and _tw(_LF, _CH, 3650) is None and _tw(_LT, _CH, 2900) is None)
+_t = _tw(_NA, _CH, 4100) or ""
+assert_true("above 4000 mV a Na-ion charge says what the panel asks and that a "
+            "Bluetooth start skips it",
+            "4000" in _t and "overheating" in _t and "Bluetooth" in _t
+            and "panel" in _t and "datasheet" in _t, _t)
+assert_true("the window's top, 4150 mV, warns too; the warning never refuses",
+            _tw(_NA, _CH, 4150) is not None
+            and _areq(_CH, _NA, target_mv=4100).problem() is None)
+
+# The CLI's --start works its current out the same way for these.
+_ns = Namespace(start="charge", mode=None, chemistry="lifepo4", capacity=1800,
+                current=None, safety_timer=None)
+with redirect_stdout(io.StringIO()):
+    _why = capture.resolve_start_args(_ns)
+assert_true("--start on LiFePO4 works out 0.2C and its timer, as Configure does",
+            _why is None and _ns.current == 360 and _ns.safety_timer == 450,
+            f"{_why} {_ns.current} {_ns.safety_timer}")
+
+print()
+print("--- capacity headroom: the limit sent to the charger ---")
+
+_P_CAP = 4 + 3 + 2          # data[6:8], packet[9:11]
+
+
+def _cap_sent(req):
+    p = _apkt(req)
+    return (p[_P_CAP] << 8) | p[_P_CAP + 1]
+
+
+_hreq = lambda cap, **kw: capture.RunRequest(
+    mode=Mode.DISCHARGE, chemistry=Chemistry.LIION, current_ma=500,
+    capacity_mah=cap, safety_timer_min=240, **kw)
+
+assert_true("a request names no headroom unless asked: the entered capacity "
+            "is what is sent",
+            _hreq(1300).capacity_headroom is False
+            and _hreq(1300).capacity_limit_mah() == 1300
+            and _cap_sent(_hreq(1300)) == 1300)
+assert_true("with headroom the limit is 1.2x the entered capacity, rounded",
+            _hreq(1300, capacity_headroom=True).capacity_limit_mah() == 1560
+            and _cap_sent(_hreq(1300, capacity_headroom=True)) == 1560
+            and _cap_sent(_hreq(3000, capacity_headroom=True)) == 3600
+            and _cap_sent(_hreq(1801, capacity_headroom=True)) == 2161,
+            str([_cap_sent(_hreq(c, capacity_headroom=True))
+                 for c in (1300, 3000, 1801)]))
+assert_true("the limit never passes the charger's own maximum",
+            _hreq(9000, capacity_headroom=True).capacity_limit_mah()
+            == capture.CAPACITY_MAH_MAX
+            and _cap_sent(_hreq(9000, capacity_headroom=True))
+            == capture.CAPACITY_MAH_MAX
+            and _cap_sent(_hreq(capture.CAPACITY_MAH_MAX,
+                                capacity_headroom=True))
+            == capture.CAPACITY_MAH_MAX)
+assert_true("headroom changes the capacity field and nothing else in the packet",
+            _apkt(_hreq(1300, capacity_headroom=True))
+            == _apkt(_hreq(1560)))
+assert_true("headroom does not widen what is accepted: a capacity above the "
+            "charger's maximum is refused with or without it, and the "
+            "minimum still applies",
+            _hreq(capture.CAPACITY_MAH_MAX + 1, capacity_headroom=True).problem()
+            is not None
+            and _hreq(capture.CAPACITY_MAH_MIN - 1,
+                      capacity_headroom=True).problem() is not None
+            and _hreq(1300, capacity_headroom=True).problem() is None)
+assert_true("the snapshot carries the choice, as a plain boolean",
+            capture.request_snapshot(_hreq(1300, capacity_headroom=True))
+            ["capacity_headroom"] is True)
+assert_true("it applies to every chemistry the same way",
+            all(capture.RunRequest(
+                    mode=m, chemistry=c, current_ma=500, capacity_mah=1000,
+                    safety_timer_min=240, capacity_headroom=True)
+                .capacity_limit_mah() == 1200
+                for c, row in capture.VERIFIED_CONTROL.items() for m in row
+                if m is not Mode.STORAGE))
 
 print()
 print("=" * 55)

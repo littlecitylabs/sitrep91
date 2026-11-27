@@ -133,12 +133,23 @@ values in Configure against the cell before every start.
   starts blank, and Save stays off until you fill it in. A setup you reopen
   comes back with its capacity. The currents are worked out from it: 0.5C to
   charge and 0.2C to discharge, or 50 mA if that's higher (Storage uses both), capped at the charger's
-  own panel defaults. The safety timer follows from the capacity and current.
+  own panel defaults. LiFePO4 is the exception, at 0.2C to charge and 0.5C to
+  discharge, and LTO and Na-ion use 0.5C both ways; these are those cells'
+  usual datasheet rates. The safety timer follows from the capacity and current.
   Values you type yourself, the timer included, are kept when the capacity or
   chemistry changes, except a cutoff that falls outside the new chemistry's
   range, which resets. Nothing below the panel's own minimums of 50 mA and
-  100 mAh is sent. Configure warns you above 1C and asks you to check the
-  cell's datasheet. An Advanced section has the panel's charge settings. Anything not
+  100 mAh is sent. In every case I've tested (Li-ion, NiMH and Na-ion), the
+  charger ended a run the moment the capacity it counts reached the capacity it
+  was sent, so a cell that holds more than its rating would be cut off before
+  its taper. A box under Capacity, ticked by default, sends the
+  charger 120% of what you entered instead and shows the number; untick it to
+  send the capacity as entered. On the Eneloop setting the charger already
+  ends a run at 120% of the capacity it is sent, so that box starts unticked
+  and its note says where the run will stop. Configure warns you above 1C and asks you to check the
+  cell's datasheet. It also warns when a Na-ion charge target is above 4.00 V:
+  the charger's panel asks you to confirm that, and a start from SITREP91
+  skips the question. An Advanced section has the panel's charge settings. Anything not
   in SITREP91 can still be set at the panel, and SITREP91 will watch and log
   that run.
 - **Configure remembers your cell names.** It offers the names from your

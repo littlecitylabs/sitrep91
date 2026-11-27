@@ -50,7 +50,7 @@ from pathlib import Path
 
 # The app's version: the title bar, and every run's meta.json, so a reader
 # knows which code recorded a run. One place, so the CLI and GUI agree.
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 def home_dir_for(app_dir: Path) -> Path:
     """The home folder for code living in `app_dir` (see THE PORTABLE LAYOUT)."""

@@ -492,6 +492,13 @@ assert_true("a capture ended by the cap says the run was left going",
 assert_true("...and it is colored as a warning, not shown as a clean ending",
             gui_theme.PALETTES["dark"]["warn"] in cap_win.status_label.styleSheet(),
             cap_win.status_label.styleSheet())
+assert_true("an ended session is marked over, so a 'still trying' banner "
+            "does not outlive it", cap_win._session_over is True)
+_hr = gui.ConfigDialog.__dict__["_update_headroom_note"]
+assert_true("the headroom note's 'maximum' test uses the sent number's "
+            "rounding (8334 mAh sends 10000)",
+            "+ 50) // 100" in _inspect.getsource(_hr)
+            and gui.capacity_limit_mah(8334, True) == gui.CAPACITY_MAH_MAX)
 
 # No usable Bluetooth is a normal answer on a PC without an adapter, not a bug.
 # Windows' scanner raises bleak's BleakBluetoothNotAvailableError for both "no
@@ -1081,7 +1088,7 @@ assert_true("...and RAM the same: no Discharge to offer",
             _ram == {_M.CHARGE, _M.STORAGE, _M.CYCLE}
             and not any(cd.action_combo.model().item(i).isEnabled()
                         for i in range(cd.action_combo.count())), str(_ram))
-cd.chem_combo.setCurrentIndex(cd.chem_combo.findData(_C2.LIFEPO4))
+cd.chem_combo.setCurrentIndex(cd.chem_combo.findData(_C2.LIION_HV))
 assert_true("a monitor-only chemistry offers no startable action",
             not any(cd.action_combo.model().item(i).isEnabled()
                     for i in range(cd.action_combo.count())))
@@ -1096,7 +1103,7 @@ assert_true("...and points at ROADMAP.md, in the app's own words",
             cd.monitor_note.text())
 assert_true("...after the plain-words refusal, not instead of it",
             cd.monitor_note.text().startswith(
-                _cap_settings.monitor_only_message(_C2.LIFEPO4)))
+                _cap_settings.monitor_only_message(_C2.LIION_HV)))
 
 # ROADMAP.md's n/a cells are the panel's menus. The file is looked for at the
 # repo root and in packaging/public/; a release build's tests have neither.
@@ -1918,6 +1925,27 @@ assert_true("the stale-link warning raises a banner that outlives the "
 m4_ctl.cap.stale_link_warning = None
 m4_win.on_status("connected")
 assert_true("...and the banner clears when the charger is back",
+            m4_win.link_banner.isHidden())
+m4_ctl.cap.adapter_warning = _capture_mod.no_adapter_message()
+m4_ctl.cap.stale_link_warning = _capture_mod.stale_link_message(6)
+m4_win.on_status("no Bluetooth adapter; retrying in 3s")
+assert_true("no Bluetooth adapter raises its own banner, and it outranks "
+            "charger-not-found", not m4_win.link_banner.isHidden()
+            and "NO BLUETOOTH ADAPTER" in m4_win.link_banner.text()
+            and "USB hub" in m4_win.link_banner.text()
+            and "CHARGER NOT FOUND" not in m4_win.link_banner.text(),
+            m4_win.link_banner.text())
+m4_win._session_over = True
+m4_win.on_status("finished: stopped")
+assert_true("...and the adapter banner is gone once the session has ended: "
+            "it says SITREP91 keeps trying",
+            "NO BLUETOOTH ADAPTER" not in m4_win.link_banner.text()
+            or m4_win.link_banner.isHidden(), m4_win.link_banner.text())
+m4_win._session_over = False
+m4_ctl.cap.adapter_warning = None
+m4_ctl.cap.stale_link_warning = None
+m4_win.on_status("connected")
+assert_true("...and clears when an adapter is back",
             m4_win.link_banner.isHidden())
 m4_ctl.cap = _real_cap
 
@@ -3152,10 +3180,10 @@ assert_true("...and a demo says so in the title, a real charger does not",
                     gui.DEMO_TITLE_NOTE))
 assert_true("the title names the release candidate while a tag is set, and "
             "is the plain version once it is cleared",
-            gui.build_label() == (f"1.0.0 {gui.RC_TAG}" if gui.RC_TAG
-                                  else "1.0.0"), gui.build_label())
+            gui.build_label() == (f"1.1.0 {gui.RC_TAG}" if gui.RC_TAG
+                                  else "1.1.0"), gui.build_label())
 assert_true("...and the tag never reaches the version that meta.json carries",
-            gui.runfiles.APP_VERSION == "1.0.0"
+            gui.runfiles.APP_VERSION == "1.1.0"
             and (not gui.RC_TAG or gui.RC_TAG not in gui.runfiles.APP_VERSION))
 _us_ctl.session_ended = True          # what the capture thread sets at its end
 _us_win.on_stopped("stopped")
@@ -4467,6 +4495,284 @@ assert_true("gui.py no longer accepts --start (argparse refuses it, exit 2)",
 assert_true("...nor the options that only went with it",
             "--safety-timer" not in (_P18(gui.__file__)
                                     .read_text(encoding="utf-8")))
+
+print()
+print("--- chemistry expansion in Configure: LiFePO4, LTO, Na-ion ---")
+
+_LFg, _LTg, _NAg = _C2.LIFEPO4, _C2.LTO, _C2.NAION
+_new3g = (_LFg, _LTg, _NAg)
+_cdlg = gui.ConfigDialog(None, 1, [1])      # kept: the items die with it
+_citems = {_cdlg.chem_combo.itemData(i): _cdlg.chem_combo.model().item(i)
+           for i in range(_cdlg.chem_combo.count())}
+assert_true("the three are selectable and plainly labeled",
+            all(_citems[c].isEnabled() and "monitor" not in _citems[c].text()
+                for c in _new3g))
+assert_true("Li-ion HV, NiCd, NiZn and RAM are still listed monitor only",
+            all((not _citems[c].isEnabled()) and "monitor only" in _citems[c].text()
+                for c in (_C2.LIION_HV, _C2.NICD, _C2.NIZN, _C2.RAM)))
+
+
+def _cap_dialog(chem, mode, capacity):
+    d = gui.ConfigDialog(None, 1, [1], chemistry=chem)
+    _pick(d.chem_combo, chem)
+    _pick(d.action_combo, mode)
+    _typed(d.capacity_edit, str(capacity))
+    return d
+
+
+# The Eneloop setting's own ceiling (120% of what it is sent) means its box
+# starts unticked, and its note says where the run will stop.
+_en = gui.ConfigDialog(None, 1, [1], chemistry=_C2.ENELOOP)
+_typed(_en.capacity_edit, "200")
+assert_true("the Eneloop headroom box starts unticked",
+            not _en.headroom_box.isChecked())
+assert_true("...and its note says the charger itself ends the run at 120%",
+            "120% of what it is told" in _en.headroom_note.text()
+            and "240 mAh" in _en.headroom_note.text(), _en.headroom_note.text())
+_en.headroom_box.click()
+assert_true("ticking it anyway is honest about the stack: 240 told, 288 stop",
+            _en.headroom_box.isChecked()
+            and "288 mAh" in _en.headroom_note.text()
+            and "on top" in _en.headroom_note.text(), _en.headroom_note.text())
+_nm = gui.ConfigDialog(None, 1, [1], chemistry=_C2.NIMH)
+assert_true("NiMH still starts ticked", _nm.headroom_box.isChecked())
+_pick(_nm.chem_combo, _C2.ENELOOP)
+assert_true("an untouched box follows a change of chemistry to Eneloop...",
+            not _nm.headroom_box.isChecked())
+_pick(_nm.chem_combo, _C2.LIION)
+assert_true("...and back", _nm.headroom_box.isChecked())
+_nm.headroom_box.click()                 # the user unticks it
+_pick(_nm.chem_combo, _C2.NIMH)
+assert_true("a box the user touched keeps the user's choice",
+            not _nm.headroom_box.isChecked())
+
+for _c in _new3g:
+    _d = gui.ConfigDialog(None, 1, [1], chemistry=_c)
+    _pick(_d.chem_combo, _c)
+    _acts = {_d.action_combo.itemData(i): _d.action_combo.model().item(i).isEnabled()
+             for i in range(_d.action_combo.count())}
+    assert_true(f"{_c.name}: Charge, Storage and Discharge can be chosen, "
+                f"Cycle cannot",
+                _acts == {_M2.CHARGE: True, _M2.DISCHARGE: True,
+                          _M2.STORAGE: True, _M2.CYCLE: False}, str(_acts))
+    assert_true(f"{_c.name}: it opens on Discharge with no monitor-only note",
+                _d.action_combo.currentData() is _M2.DISCHARGE
+                and _d.monitor_note.isHidden())
+    assert_true(f"{_c.name}: Save waits for a capacity, as for every chemistry",
+                not _d.save_button.isEnabled())
+
+# The bench cells: LiFePO4 1800, LTO 1500, Na-ion 1300 mAh.
+_EXPECT = {
+    (_LFg, _M2.DISCHARGE, 1800): ("900", "1800", "2600", "180"),
+    (_LFg, _M2.CHARGE, 1800): ("360", "1800", "2600", "450"),
+    (_LTg, _M2.DISCHARGE, 1500): ("750", "1500", "1500", "180"),
+    (_LTg, _M2.CHARGE, 1500): ("750", "1500", "1500", "180"),
+    (_NAg, _M2.DISCHARGE, 1300): ("650", "1300", "1500", "180"),
+    (_NAg, _M2.CHARGE, 1300): ("650", "1300", "1500", "180"),
+}
+for (_c, _m, _cap), _want in _EXPECT.items():
+    _d = _cap_dialog(_c, _m, _cap)
+    assert_true(f"{_c.name} {_m.name} {_cap} mAh starts at current, capacity, "
+                f"cutoff and timer {_want}",
+                _fields(_d) == _want, str(_fields(_d)))
+    assert_true(f"...and Save is on, with no refusal",
+                _d.save_button.isEnabled() and _d.build_request() is not None,
+                _d.error_label.text())
+
+_d = _cap_dialog(_LFg, _M2.CHARGE, 1800)
+assert_true("LiFePO4 charge shows target 3650 and C cut-off 100, no keep voltage",
+            _shown(_d) == ("target_mv", "charge_cutoff_current_ma")
+            and _vals(_d) == dict(target_mv="3650", charge_cutoff_current_ma="100"),
+            str(_vals(_d)))
+assert_true("...the target is the panel's, so the request leaves it to the "
+            "charger (None)",
+            _d.build_request().target_mv is None
+            and not _d.advanced_button.isChecked())
+_d = _cap_dialog(_LTg, _M2.CHARGE, 1500)
+assert_true("LTO charge starts its target at the datasheet's 2800, not the "
+            "panel's 2850, and opens Advanced so the change is visible",
+            _vals(_d)["target_mv"] == "2800" and _d.advanced_button.isChecked(),
+            str(_vals(_d)))
+_r = _d.build_request()
+assert_true("...and the request SENDS 2800 (a value equal to the panel's 2850 "
+            "would be left to the charger, which uses 2850)",
+            _r.target_mv == 2800 and _r.cutoff_mv == 1500
+            and _r.chemistry is _LTg and _r.mode is _M2.CHARGE, str(_r))
+_typed(_d.adv_edits["target_mv"], "2850")
+assert_true("typing the panel's own 2850 leaves the target to the charger (None)",
+            _d.build_request().target_mv is None)
+_d = _cap_dialog(_NAg, _M2.CHARGE, 1300)
+assert_true("Na-ion charge starts at the panel's 4000 mV, and it needs no warning",
+            _vals(_d)["target_mv"] == "4000" and _d.rate_warning.isHidden(),
+            f"{_vals(_d)} {_d.rate_warning.text()}")
+_typed(_d.adv_edits["target_mv"], "4100")
+assert_true("above 4000 mV a warning appears: the panel asks for confirmation "
+            "and a Bluetooth start skips it",
+            _d.rate_warning.isVisibleTo(_d) and "overheating" in _d.rate_warning.text()
+            and "Bluetooth" in _d.rate_warning.text(), _d.rate_warning.text())
+assert_true("...and it only warns: Save still builds the request",
+            _d.build_request() is not None and _d.build_request().target_mv == 4100)
+_typed(_d.adv_edits["target_mv"], "4000")
+assert_true("back at 4000 mV the warning goes",
+            _d.rate_warning.isHidden(), _d.rate_warning.text())
+_typed(_d.adv_edits["target_mv"], "4100")
+_pick(_d.action_combo, _M2.DISCHARGE)
+assert_true("a discharge has no target, so no warning",
+            _d.rate_warning.isHidden(), _d.rate_warning.text())
+for _c in _new3g:
+    _d = _cap_dialog(_c, _M2.DISCHARGE, 1500)
+    assert_true(f"{_c.name} discharge shows only the D cut-off current (100)",
+                _shown(_d) == ("discharge_cutoff_current_ma",)
+                and _vals(_d) == dict(discharge_cutoff_current_ma="100"),
+                str(_vals(_d)))
+
+# A chemistry change takes back the starting values of the new chemistry.
+_d = gui.ConfigDialog(None, 1, [1], chemistry=_C2.LIION)
+_typed(_d.capacity_edit, "1500")
+_ends = []
+for _c in (_LTg, _LFg, _NAg, _C2.LIION, _C2.NIMH, _LTg):
+    _pick(_d.chem_combo, _c)
+    _ends.append(_d.cutoff_edit.text())
+assert_true("an untouched cutoff follows the chemistry: LTO 1500, LiFePO4 2600, "
+            "Na-ion 1500, Li-ion 3200, NiMH 900, LTO 1500",
+            _ends == ["1500", "2600", "1500", "3200", "900", "1500"], str(_ends))
+_typed(_d.cutoff_edit, "1800")
+_pick(_d.chem_combo, _C2.LIION)
+assert_true("a typed LTO cutoff outside Li-ion's window is taken back",
+            _d.cutoff_edit.text() == "3200", _d.cutoff_edit.text())
+
+# Reopening a saved config: a starting cutoff is not mistaken for a typed one.
+_sv = _RR0(mode=_M0.DISCHARGE, chemistry=_LFg, current_ma=900, capacity_mah=1800,
+           safety_timer_min=180, cutoff_mv=2600)
+_touched, _timer_typed = gui.typed_fields(_sv)
+assert_true("a saved LiFePO4 config at the starting cutoff has nothing typed",
+            _touched == set() and _timer_typed is False,
+            f"{_touched} {_timer_typed}")
+_dx = gui.ConfigDialog(None, 1, [1], chemistry=_LFg, existing=_sv)
+assert_true("...it reopens showing that config",
+            _fields(_dx) == ("900", "1800", "2600", "180"), str(_fields(_dx)))
+_pick(_dx.chem_combo, _NAg)
+assert_true("...and switching chemistry re-derives the cutoff for Na-ion (1500), "
+            "not keeping LiFePO4's 2600",
+            _dx.cutoff_edit.text() == "1500", _dx.cutoff_edit.text())
+_sv2 = _RR0(mode=_M0.DISCHARGE, chemistry=_LFg, current_ma=900, capacity_mah=1800,
+            safety_timer_min=180, cutoff_mv=2700)
+assert_true("a different cutoff in a saved config IS a typed one",
+            gui.typed_fields(_sv2)[0] == {"cutoff"})
+
+print()
+print("--- capacity headroom checkbox in Configure ---")
+
+
+def _hdlg(chem=_C2.LIION, mode=_M2.DISCHARGE, capacity=None, existing=None):
+    d = gui.ConfigDialog(None, 1, [1], chemistry=chem, existing=existing)
+    if existing is None:
+        _pick(d.chem_combo, chem)
+        _pick(d.action_combo, mode)
+        if capacity is not None:
+            _typed(d.capacity_edit, str(capacity))
+    return d
+
+
+_d = _hdlg()
+assert_true("a fresh Configure has the headroom box, ticked, and no limit shown "
+            "while the capacity is blank",
+            _d.headroom_box.isChecked() and _d.headroom_note.isHidden(),
+            _d.headroom_note.text())
+_typed(_d.capacity_edit, "1300")
+assert_true("with 1300 mAh typed it names the limit it will send, 1560 mAh, and "
+            "the 120 %",
+            not _d.headroom_note.isHidden()
+            and "1560" in _d.headroom_note.text()
+            and "120" in _d.headroom_note.text(), _d.headroom_note.text())
+_r = _d.build_request()
+assert_true("...the request keeps the entered capacity and asks for headroom",
+            _r.capacity_mah == 1300 and _r.capacity_headroom is True
+            and _r.capacity_limit_mah() == 1560, str(_r))
+_d.headroom_box.setChecked(False)
+assert_true("unticked, the note says the run stops at the entered capacity",
+            "1300" in _d.headroom_note.text()
+            and "stops" in _d.headroom_note.text()
+            and "1560" not in _d.headroom_note.text(), _d.headroom_note.text())
+_r = _d.build_request()
+assert_true("...and the request sends the capacity as entered",
+            _r.capacity_headroom is False and _r.capacity_limit_mah() == 1300,
+            str(_r))
+_d.headroom_box.setChecked(True)
+_typed(_d.capacity_edit, "1800")
+assert_true("the shown limit follows the capacity as it is typed",
+            "2160" in _d.headroom_note.text(), _d.headroom_note.text())
+_typed(_d.capacity_edit, "9000")
+assert_true("a capacity whose 120 % is past the charger's maximum shows the "
+            "maximum, 10000",
+            "10000" in _d.headroom_note.text(), _d.headroom_note.text())
+_typed(_d.capacity_edit, "")
+assert_true("a blank capacity hides the note again",
+            _d.headroom_note.isHidden(), _d.headroom_note.text())
+
+# Capacity drives every derived field, so it is the first field under the
+# pull-downs, with its box and note right under it, and Tab goes there next.
+_d = _hdlg()
+_rows = {}
+for _name in ("cell_edit", "chem_combo", "action_combo", "capacity_edit",
+              "headroom_box", "headroom_note", "current_edit", "cutoff_edit",
+              "timer_edit", "temp_cutoff_edit"):
+    _rows[_name] = _d._form.getWidgetPosition(getattr(_d, _name))[0]
+_order = sorted(_rows, key=_rows.get)
+assert_true("Configure's fields run: cell, chemistry, action, capacity, its box "
+            "and note, then current, cutoff, timer, temperature cutoff",
+            _order == ["cell_edit", "chem_combo", "action_combo", "capacity_edit",
+                       "headroom_box", "headroom_note", "current_edit",
+                       "cutoff_edit", "timer_edit", "temp_cutoff_edit"],
+            str(_order))
+
+
+def _tab_from(w):
+    """The widget Tab reaches next: the focus chain also holds labels, which
+    Tab passes over."""
+    n = w.nextInFocusChain()
+    while n.focusPolicy() == _Qt.FocusPolicy.NoFocus:
+        n = n.nextInFocusChain()
+    return n
+
+
+assert_true("Tab from the action list goes to Capacity, then its box, then Current",
+            _tab_from(_d.action_combo) is _d.capacity_edit
+            and _tab_from(_d.capacity_edit) is _d.headroom_box
+            and _tab_from(_d.headroom_box) is _d.current_edit)
+
+# The choice is the user's: a chemistry or action change leaves it alone.
+_d = _hdlg(capacity=1500)
+_d.headroom_box.click()          # the user unticks it
+_pick(_d.chem_combo, _C2.LTO)
+_pick(_d.action_combo, _M2.CHARGE)
+assert_true("changing chemistry and action keeps an unticked box unticked",
+            not _d.headroom_box.isChecked()
+            and _d.build_request().capacity_headroom is False)
+
+# Reopening a saved config shows its choice.
+for _flag in (True, False):
+    _sv = _RR0(mode=_M0.DISCHARGE, chemistry=_C2.LIION, current_ma=300,
+               capacity_mah=1500, safety_timer_min=480, cutoff_mv=3200,
+               capacity_headroom=_flag)
+    _d = _hdlg(existing=_sv)
+    assert_true(f"reopening a config saved with headroom={_flag} shows the box "
+                f"{'ticked' if _flag else 'unticked'} and the matching limit",
+                _d.headroom_box.isChecked() is _flag
+                and ("1800" if _flag else "1500") in _d.headroom_note.text()
+                and _d.build_request().capacity_headroom is _flag,
+                _d.headroom_note.text())
+_d = _hdlg(existing=_RR0(mode=_M0.DISCHARGE, chemistry=_C2.LIION, current_ma=300,
+                         capacity_mah=1500, safety_timer_min=480, cutoff_mv=3200))
+assert_true("a saved config from before the field existed (no headroom) reopens "
+            "unticked, as it was sent",
+            not _d.headroom_box.isChecked())
+
+for _c in (_C2.NIMH, _C2.LIFEPO4, _C2.LTO, _C2.NAION):
+    _d = _hdlg(chem=_c, capacity=1000)
+    assert_true(f"{_c.name}: the box is there and ticked",
+                _d.headroom_box.isChecked()
+                and _d.build_request().capacity_limit_mah() == 1200)
 
 print()
 print("=" * 55)

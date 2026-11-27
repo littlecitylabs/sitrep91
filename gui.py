@@ -93,6 +93,9 @@ from capture import (
     TEMP_CUTOFF_MIN_C, TEMP_INTERVAL_S, VERIFIED_CONTROL, Capture, Log,
     RunConfig, RunGroup, RunRequest, SessionOptions, StartInjection,
     advanced_defaults, advanced_fields, c_rate_warning, configure_defaults,
+    starting_advanced, starting_cutoff_mv, target_warning, capacity_limit_mah,
+    CAPACITY_HEADROOM_PERCENT, CAPACITY_MAH_MAX, charger_stops_at_mah,
+    headroom_default,
     derive_current_ma, derive_storage_discharge_ma,
     control_verified, monitor_only_message, parse_cells, refuse_reason,
     run_capture, _reports_idle,
@@ -114,8 +117,8 @@ RC_TAG = ""
 
 
 def build_label() -> str:
-    """The version as the window shows it: '1.0.0' followed by the tag while a
-    tag is set, plain '1.0.0' for the release."""
+    """The version as the window shows it: '1.1.0' followed by the tag while a
+    tag is set, plain '1.1.0' for the release."""
     return f"{runfiles.APP_VERSION} {RC_TAG}" if RC_TAG else runfiles.APP_VERSION
 
 
@@ -1957,8 +1960,8 @@ def actions_for_chemistry(chemistry):
 
 
 DEFAULTS_NOTE = ("Enter your cell's rated capacity first: the current and the "
-                 "safety timer are worked out from it (charge at 0.5C, "
-                 "discharge at 0.2C, never above the charger's own settings). "
+                 "safety timer are worked out from it (a standard rate for "
+                 "the chemistry, never above the charger's own settings). "
                  "Check your cell's datasheet.")
 CAPACITY_FIRST_TIP = "Enter the cell's rated capacity first."
 TIMER_CAPPED_NOTE = ("This run may need longer than the charger's 24 h timer "
@@ -1994,7 +1997,7 @@ def typed_fields(existing: RunRequest) -> tuple[set, bool]:
     if existing.current_ma != derive_current_ma(chem, mode, cap):
         touched.add("current")
     if (existing.cutoff_mv is not None
-            and existing.cutoff_mv != CHEMISTRY_DEFAULTS[chem]["cutoff_mv"]):
+            and existing.cutoff_mv != starting_cutoff_mv(chem)):
         touched.add("cutoff")
     current = existing.current_ma
     if mode is Mode.STORAGE:
@@ -2065,7 +2068,7 @@ class ConfigDialog(QDialog):
                 current=existing.current_ma, capacity=existing.capacity_mah,
                 timer=existing.safety_timer_min,
                 cutoff=(existing.cutoff_mv if existing.cutoff_mv is not None
-                        else CHEMISTRY_DEFAULTS[chemistry]["cutoff_mv"]))
+                        else starting_cutoff_mv(chemistry)))
         else:
             # A fresh dialog opens on Discharge (the first enabled action), so
             # that is the mode its starting values are for.
@@ -2121,6 +2124,23 @@ class ConfigDialog(QDialog):
         self.action_combo = QComboBox()
         self.current_edit = QLineEdit(str(start["current"]))
         self.capacity_edit = QLineEdit(str(start["capacity"]))
+        # The charger ends a run when delivered capacity reaches the capacity it
+        # was sent, so a cell holding more than the entered capacity is cut off
+        # before its taper. Ticked, the charger is sent a limit above the
+        # entered capacity (capture.CAPACITY_HEADROOM_PERCENT) and the note
+        # below says exactly what; a reopened config shows its own choice.
+        self.headroom_box = QCheckBox("Leave room for a cell that holds more")
+        self.headroom_box.setChecked(
+            existing.capacity_headroom if existing is not None
+            else headroom_default(chemistry))
+        # Whether the user has ticked or unticked it: only an untouched box
+        # follows a change of chemistry.
+        self._headroom_touched = existing is not None
+        self.headroom_box.clicked.connect(self._headroom_clicked)
+        self.headroom_note = QLabel("")
+        self.headroom_note.setWordWrap(True)
+        self.headroom_note.setStyleSheet("font-size: 11px;")
+        self.headroom_note.setVisible(False)
         self.cutoff_edit = QLineEdit(str(start["cutoff"]))
         self.timer_edit = QLineEdit(str(start["timer"]))
         # Starting values come from the charger, not from us: say so, and say
@@ -2179,8 +2199,14 @@ class ConfigDialog(QDialog):
         form.addRow("Cell id", self.cell_edit)
         form.addRow("Chemistry", self.chem_combo)
         form.addRow("Action", self.action_combo)
-        form.addRow("Current (mA)", self.current_edit)
+        # Capacity first under the pull-downs: it drives the current and the
+        # timer, so it is the first thing to enter.
         form.addRow("Capacity (mAh)", self.capacity_edit)
+        # Full width: a checkbox label does not wrap, and the value column is
+        # narrow.
+        form.addRow(self.headroom_box)
+        form.addRow(self.headroom_note)
+        form.addRow("Current (mA)", self.current_edit)
         form.addRow("Cutoff (mV)", self.cutoff_edit)
         form.addRow("Safety timer (min)", self.timer_edit)
         form.addRow(f"Stop at slot temp (°{temp_unit})", self.temp_cutoff_edit)
@@ -2228,6 +2254,10 @@ class ConfigDialog(QDialog):
         layout.addWidget(self.error_label)
         layout.addLayout(buttons)
         self.setLayout(layout)
+        # Tab follows the order on screen, not the order the widgets were made.
+        self.setTabOrder(self.action_combo, self.capacity_edit)
+        self.setTabOrder(self.capacity_edit, self.headroom_box)
+        self.setTabOrder(self.headroom_box, self.current_edit)
 
         self._repopulate_actions()
         # Connected only now, so building the dialog resets nothing.
@@ -2238,6 +2268,8 @@ class ConfigDialog(QDialog):
         self.capacity_edit.textEdited.connect(self._capacity_edited)
         self.current_edit.textChanged.connect(self._update_rate_warning)
         self.capacity_edit.textChanged.connect(self._update_rate_warning)
+        self.capacity_edit.textChanged.connect(self._update_headroom_note)
+        self.headroom_box.toggled.connect(self._update_headroom_note)
         # A refusal describes the form as it was; any change to it retires it.
         for edit in (self.current_edit, self.capacity_edit, self.cutoff_edit,
                      self.timer_edit, self.temp_cutoff_edit,
@@ -2248,12 +2280,15 @@ class ConfigDialog(QDialog):
         discharge = self.adv_edits["discharge_current_ma"]
         discharge.textEdited.connect(self._discharge_edited)
         discharge.textChanged.connect(self._update_rate_warning)
+        self.adv_edits["target_mv"].textChanged.connect(
+            self._update_rate_warning)
         self._show_advanced(self.chem_combo.currentData(),
                             self.action_combo.currentData(),
                             existing=self.existing)
         self._loading = False
         self._recompute_timer()          # shows the 24 h note if it applies
         self._update_rate_warning()
+        self._update_headroom_note()
         self._update_save_enabled()
 
     def _repopulate_actions(self):
@@ -2291,6 +2326,8 @@ class ConfigDialog(QDialog):
             # to be carried over when it happened to fit).
             self._fill_defaults(chem, self.action_combo.currentData(),
                                 chemistry_changed=True)
+            if not self._headroom_touched:
+                self.headroom_box.setChecked(headroom_default(chem))
         self._update_rate_warning()
         # A monitor-only chemistry cannot be saved as a config at all.
         self.monitor_note.setText(
@@ -2298,6 +2335,45 @@ class ConfigDialog(QDialog):
             else "")
         self.monitor_note.setVisible(monitor_only)
         self._update_save_enabled()
+
+    def _headroom_clicked(self, _checked=False):
+        self._headroom_touched = True
+
+    def _update_headroom_note(self, *_):
+        """Say what limit the charger will be sent for the capacity typed, and
+        where it will really stop where that differs (the Eneloop setting)."""
+        capacity = self._capacity_value()
+        chem = self.chem_combo.currentData()
+        if capacity is None:
+            text = ""
+        elif self.headroom_box.isChecked():
+            limit = capacity_limit_mah(capacity, True)
+            capped = ((capacity * CAPACITY_HEADROOM_PERCENT + 50) // 100
+                      > CAPACITY_MAH_MAX)
+            how = ("the charger's maximum" if capped else
+                   f"{CAPACITY_HEADROOM_PERCENT}% of {capacity}")
+            text = (f"The charger is told {limit} mAh ({how}), so a cell that "
+                    f"holds a little more than {capacity} mAh is not cut off "
+                    f"early.")
+        else:
+            text = (f"The charger is told {capacity} mAh: the run stops there, "
+                    f"even if the cell holds more.")
+        if capacity is not None:
+            sent = (capacity_limit_mah(capacity, True)
+                    if self.headroom_box.isChecked() else capacity)
+            stops = charger_stops_at_mah(chem, sent)
+            if stops != sent:
+                text = (f"The charger is told {sent} mAh and, on the Eneloop "
+                        f"setting, ends a run at 120% of what it is told: "
+                        f"{stops} mAh. That already leaves room for a cell "
+                        f"that holds more than {capacity} mAh"
+                        + (", and the box above adds more on top."
+                           if self.headroom_box.isChecked() else "."))
+        changed = self.headroom_note.text() != text
+        self.headroom_note.setText(text)
+        self.headroom_note.setVisible(bool(text))
+        if changed and self.isVisible():
+            self._fit_height()
 
     def _capacity_value(self) -> int | None:
         """The capacity as typed, or None while it is blank or not a positive
@@ -2349,7 +2425,7 @@ class ConfigDialog(QDialog):
             except ValueError:
                 pass
             self._touched.discard("cutoff")
-        self.cutoff_edit.setText(str(CHEMISTRY_DEFAULTS[chem]["cutoff_mv"]))
+        self.cutoff_edit.setText(str(starting_cutoff_mv(chem)))
 
     def _refresh_derived(self):
         """Work out what is derived and not set by hand: the current from the
@@ -2412,7 +2488,12 @@ class ConfigDialog(QDialog):
         row is its CHARGE current, since the discharge one is an Advanced row."""
         fields = advanced_fields(chem, mode) if mode is not None else ()
         defaults = advanced_defaults(chem, mode) if mode is not None else {}
-        values = dict(defaults)
+        # A fresh page starts at the starting values (LTO's target is not the
+        # panel's); a reopened config shows its own, and a field it left at
+        # None shows the charger's default.
+        values = dict(defaults if existing is not None
+                      else starting_advanced(chem, mode) if mode is not None
+                      else {})
         if existing is None:
             # A fresh page puts its rows back to the charger's own values, so a
             # discharge current typed on the old page is gone with them.
@@ -2432,7 +2513,7 @@ class ConfigDialog(QDialog):
         self.advanced_button.setVisible(bool(fields))
         if not fields:
             self.advanced_button.setChecked(False)
-        elif existing is not None and values != defaults:
+        elif values != defaults:
             self.advanced_button.setChecked(True)
         self._form.labelForField(self.current_edit).setText(
             "Charge current (mA)" if mode is Mode.STORAGE else "Current (mA)")
@@ -2552,21 +2633,31 @@ class ConfigDialog(QDialog):
 
     def _update_rate_warning(self, _text=None):
         """Show the 1C warning while the current is above 1C for the capacity
-        entered. Warns only; Save is never blocked by it."""
+        entered, and the Na-ion warning while its charge target is above the
+        level at which the panel asks for confirmation. Warns only; Save is
+        never blocked by it."""
         mode = self.action_combo.currentData()
+        lines = []
         try:
             capacity = int(self.capacity_edit.text())
             current = int(self.current_edit.text())
             second = self._storage_discharge_text()
             if second is None:
-                text = c_rate_warning(mode, current, capacity)
+                lines.append(c_rate_warning(mode, current, capacity))
             else:
                 # Storage has two currents; name each by its direction.
-                lines = [c_rate_warning(Mode.CHARGE, current, capacity),
-                         c_rate_warning(Mode.DISCHARGE, int(second), capacity)]
-                text = "\n".join(line for line in lines if line) or None
+                lines += [c_rate_warning(Mode.CHARGE, current, capacity),
+                          c_rate_warning(Mode.DISCHARGE, int(second), capacity)]
         except ValueError:
-            text = None
+            pass
+        chem = self.chem_combo.currentData()
+        if mode is not None and "target_mv" in advanced_fields(chem, mode):
+            try:
+                lines.append(target_warning(
+                    chem, mode, int(self.adv_edits["target_mv"].text())))
+            except ValueError:
+                pass
+        text = "\n".join(line for line in lines if line) or None
         if mode is None:
             text = None
         changed = (self.rate_warning.text() != (text or "")
@@ -2630,6 +2721,7 @@ class ConfigDialog(QDialog):
             current_ma=current, capacity_mah=capacity,
             safety_timer_min=timer, cutoff_mv=cutoff,
             temp_cutoff_c=temp_cutoff,
+            capacity_headroom=self.headroom_box.isChecked(),
         )
         req = replace(base, **advanced)
         problem = req.problem()
@@ -3165,6 +3257,9 @@ class MainWindow(QMainWindow):
         self.link_banner = QLabel()
         self.link_banner.setVisible(False)
         self.link_banner.setWordWrap(True)
+        # True once the session has ended: a banner that says the app is still
+        # trying must not outlive it.
+        self._session_over = False
 
         # Slot strip: cards side by side, cell identity leading.
         strip = QHBoxLayout()
@@ -3468,12 +3563,18 @@ class MainWindow(QMainWindow):
             # The health line carries the firmware label, and the verdict is
             # made (and logged) before the first sample would refresh it.
             self._refresh_health()
-        warning = getattr(cap, "stale_link_warning", None) if cap else None
+        # No adapter outranks charger-not-found: with no adapter the charger
+        # cannot be looked for at all.
+        adapter = (getattr(cap, "adapter_warning", None)
+                   if cap and not self._session_over else None)
+        warning = adapter or (getattr(cap, "stale_link_warning", None)
+                              if cap else None)
         if not warning:
             self.link_banner.setVisible(False)
             return
         p = gui_theme.PALETTES[self.mode]
-        self.link_banner.setText("  ⚠  CHARGER NOT FOUND — "
+        title = "NO BLUETOOTH ADAPTER" if adapter else "CHARGER NOT FOUND"
+        self.link_banner.setText(f"  ⚠  {title} — "
                                  + warning.replace("\n", " "))
         self.link_banner.setStyleSheet(
             f"QLabel {{ background: {p['error']}; color: {p['card']}; "
@@ -3627,6 +3728,8 @@ class MainWindow(QMainWindow):
         self.stop_button.setEnabled(False)
         self.retry_button.setVisible(True)
         self.retry_button.setEnabled(True)
+        self._session_over = True
+        self._refresh_link_banner()
         self._mark_disconnected()
 
     def _mark_disconnected(self):
@@ -3741,6 +3844,7 @@ class MainWindow(QMainWindow):
         self.drift_warns = self.drift_errors = 0
         self._last_refusal = None
         self.drift_banner.setVisible(False)
+        self._session_over = False
         self.link_banner.setVisible(False)
         self.chart.clear()
         self.status_label.setStyleSheet("")
