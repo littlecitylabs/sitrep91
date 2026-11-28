@@ -24,8 +24,8 @@ firmware, which shows every request the charger will answer, including a few
 the app never sends, and then confirmed each one I use on the charger itself.
 
 **Control is only enabled for the chemistries I've actually run on my own
-charger: Li-ion (charge, discharge, storage) and NiMH, including Eneloop
-(charge and discharge).** Anything else still shows up live and gets logged,
+charger: Li-ion, LiFePO4, LTO and Na-ion (charge, discharge, storage) and
+NiMH, including Eneloop (charge and discharge).** Anything else still shows up live and gets logged,
 but the start button stays off until I've tested it. That's on purpose. The
 charger can do more than SITREP91 lets it, and SkyRC's app will do all of it.
 SITREP91 only sends the charger what I've tested on real hardware, because I'd
@@ -41,7 +41,7 @@ as slots fill: about 1360 pixels with all four loaded, and up to about 1600
 once a session has ended. On a narrower screen the right edge can run off, so move
 the window left or use a wider display.
 
-Mac and Linux aren't supported in v1. On Windows, if you'd rather run SITREP91
+Mac and Linux aren't supported. On Windows, if you'd rather run SITREP91
 from the repo with your own Python than use the zip, I developed and tested it
 on 3.13, and the tested package versions are in `requirements.txt` in the
 repo. Other setups are on you.
@@ -132,26 +132,33 @@ values in Configure against the cell before every start.
 - **Configure starts from the cell's capacity.** For a new setup, capacity
   starts blank, and Save stays off until you fill it in. A setup you reopen
   comes back with its capacity. The currents are worked out from it: 0.5C to
-  charge and 0.2C to discharge, or 50 mA if that's higher (Storage uses both), capped at the charger's
-  own panel defaults. LiFePO4 is the exception, at 0.2C to charge and 0.5C to
-  discharge, and LTO and Na-ion use 0.5C both ways; these are those cells'
-  usual datasheet rates. The safety timer follows from the capacity and current.
-  Values you type yourself, the timer included, are kept when the capacity or
-  chemistry changes, except a cutoff that falls outside the new chemistry's
-  range, which resets. Nothing below the panel's own minimums of 50 mA and
-  100 mAh is sent. In every case I've tested (Li-ion, NiMH and Na-ion), the
-  charger ended a run the moment the capacity it counts reached the capacity it
-  was sent, so a cell that holds more than its rating would be cut off before
-  its taper. A box under Capacity, ticked by default, sends the
-  charger 120% of what you entered instead and shows the number; untick it to
-  send the capacity as entered. On the Eneloop setting the charger already
-  ends a run at 120% of the capacity it is sent, so that box starts unticked
-  and its note says where the run will stop. Configure warns you above 1C and asks you to check the
-  cell's datasheet. It also warns when a Na-ion charge target is above 4.00 V:
-  the charger's panel asks you to confirm that, and a start from SITREP91
-  skips the question. An Advanced section has the panel's charge settings. Anything not
+  charge and 0.2C to discharge by default, 0.2C to charge and 0.5C to
+  discharge for LiFePO4, and 0.5C both ways for LTO and Na-ion. Each has a
+  floor of 50 mA and is capped at the charger's own panel default, and
+  Storage uses both currents. The LiFePO4 and Na-ion rates are the standard
+  rates on the datasheets of the cells I tested. LTO's datasheet says 1C, and
+  SITREP91 uses half that. The safety timer follows from the capacity and
+  current. Values you type yourself, the timer included, are kept when the
+  capacity or chemistry changes, except a cutoff that falls outside the new
+  chemistry's range, which resets. Nothing below the panel's own minimums of
+  50 mA and 100 mAh is sent. Configure warns you above 1C and asks you to
+  check the cell's datasheet. It also warns when a Na-ion charge target is
+  above 4.00 V. The charger's panel stops and asks you to confirm a target
+  that high, and a start over Bluetooth doesn't get that question, so
+  Configure's warning is there in its place. It warns and leaves the decision
+  with you. An Advanced section has the panel's charge settings. Anything not
   in SITREP91 can still be set at the panel, and SITREP91 will watch and log
   that run.
+- **The capacity you enter is also where the charger stops.** On every
+  chemistry setting I've tested except Eneloop, the charger ended a run when
+  its own capacity count reached the number it was sent. That covers, at one
+  run each, Li-ion, NiMH, LiFePO4, LTO and Na-ion on charge and discharge,
+  and Li-ion Storage. A cell that holds more than its label says gets cut off
+  early, and the short result reads as a weak cell. So a box under Capacity,
+  ticked by default, sends the charger 120% of what you entered and shows the
+  number. Untick it to send the capacity as entered. The Eneloop setting
+  already ends a run at 120% of the capacity it's sent, so there the box
+  starts unticked and its note says where the run will stop.
 - **Configure remembers your cell names.** It offers the names from your
   earlier runs, most recent first. Pick one, or type a new one. A new name
   shows up in the list after its first run. The field is barcode-scanner
@@ -211,7 +218,7 @@ capacity setting that quietly truncates a run so it reads as a bad cell. I
 found each of those, measured it against hardware, checked it against the
 charger's own firmware, and handled it.
 
-Everything SITREP91 v1.0 uses to start or control a run was tested on this
+Everything SITREP91 uses to start or control a run was tested on this
 charger, on firmware 2.02, during development that started in August 2026 and
 ran to well over 200 recorded runs. On any other firmware it only watches.
 Commands the charger accepts but I haven't tested, SITREP91 doesn't send.
@@ -309,7 +316,8 @@ glance whether SITREP91 has the charger. After SITREP91 closes cleanly, the
 charger usually reappears within seconds (7 to 10 in my testing), but can take
 up to about two minutes, and SITREP91 waits for it. If it never shows up, check that your phone's SkyRC app
 isn't holding the connection, that the Bluetooth adapter is plugged in and on,
-and that the Diagnose check can see it. Worst case, power-cycle the charger, which
+and that the Diagnose check can see it. With no Bluetooth adapter, or with
+Bluetooth switched off, the window says so and keeps retrying. Worst case, power-cycle the charger, which
 ends any run on it.
 
 ## Command-line tool
@@ -317,12 +325,18 @@ ends any run on it.
 The zip also includes `app\capture.py`, the core the app is built on, which
 runs a capture without a window. There's no launcher for it: from the
 `SITREP91` folder, run `python\python.exe app\capture.py --help` to see its
-options. It's unsupported, and it follows the same whitelist: it won't start
-anything the app won't. To start a run it needs `--capacity`, your cell's
-rated capacity in mAh. It works out the current and the safety timer from that
-the way the app does, unless you give them with `--current` and
-`--safety-timer`. Storage uses the same current for charging and discharging;
-the window app sets them separately.
+options. It's unsupported, and it follows the same whitelist and range
+checks: it won't start anything the app won't. To start a run it needs
+`--capacity`, your cell's rated capacity in mAh. It works out the current and
+the safety timer from that the way the app does, unless you give them with
+`--current` and `--safety-timer`.
+
+It differs from the window in a few ways. Storage uses the discharge rate for
+both directions, where Configure sets them separately. The capacity goes to
+the charger as given, with no 120% option, so a run ends at the number you
+pass (120% of it on the Eneloop setting, which is the charger's doing). Pass
+a higher number if you want the headroom. Configure's warnings, above 1C and
+above 4.00 V on a Na-ion charge, don't appear here.
 
 ## Reporting problems
 
@@ -349,19 +363,26 @@ Which chemistries and modes SITREP91 can start is in
 [ROADMAP.md](ROADMAP.md). This section is about behavior.
 
 **Starting a run needs firmware 2.02, exactly.** That's the one version
-SITREP91 was built and measured against. Its status frames are 24 bytes long,
-where the earlier protocol write-ups describe 23, and I haven't tested
-anything older. On any other version, or one that can't be read and isn't
-remembered for that charger, starting is refused with a plain message saying
-why, and slot temperature is off. SITREP91 remembers each charger's version
-once it has read it, so if you update a charger's firmware, SITREP91 keeps
-trusting the old version until the next time it can read it with all four
-slots idle. On those versions SITREP91 is watch-only and
-untested, and some status fields, such as the charger's own status, mode,
-alert and chemistry, may be blank. **Don't update your
+SITREP91 was built and measured against. On any other version, or one that
+can't be read and isn't remembered for that charger, starting is refused with
+a plain message saying why, and slot temperature is off. SITREP91 is
+watch-only there, and some status fields, such as the charger's own status,
+mode, alert and chemistry, may be blank.
+
+Firmware 1.x belongs to a separate hardware revision that can't be updated to
+2.02. SkyRC maintains 1.x and 2.x side by side. One charger on 1.83 has been
+reported: its status frames are 23 bytes where 2.02 sends 24, SITREP91 marks
+every one of them as drift, and the session log gets a line for each, so it
+grows fast. The voltage and capacity it showed looked right. Support for
+1.x is planned, with no timeline.
+[Issue #3](https://github.com/littlecitylabs/sitrep91/issues/3) tracks it.
+
+SITREP91 remembers each charger's version once it has read it, so if you
+update a charger's firmware, SITREP91 keeps trusting the old version until
+the next time it can read it with all four slots idle. **Don't update your
 charger's firmware** if you want to keep using SITREP91. As far as I can
-tell, SkyRC only offers the latest version, so an update can't be rolled
-back. If yours is on another version, please
+tell, SkyRC only offers the latest version for each hardware revision, so an
+update can't be rolled back. If yours is on another version, please
 [report it](#reporting-problems).
 
 **SITREP91 works with one charger at a time.** It connects to the first
@@ -392,7 +413,8 @@ the charger, so do it with nothing running if you can.
 
 **Nickel keep voltage can only be set at the charger's panel.** The charger
 accepts it over Bluetooth and then ignores it, so SITREP91 doesn't offer it
-for NiMH or Eneloop. Li-ion keep voltage works.
+for NiMH or Eneloop. Li-ion keep voltage works, and Li-ion is the only
+chemistry Configure offers it for.
 
 **A panel-started break-in looks like it's still running after it
 finishes.** Break-in is monitor only in SITREP91 for now (see
@@ -460,7 +482,7 @@ is down when you close, it says so, because it can't stop anything then.
 
 ## What state this is in
 
-Version 1.0.0. It works, and I use it on my own bench.
+Version 1.1.0. It works, and I use it on my own bench.
 
 That bench is the entire test program: one charger, one firmware version
 (2.02), one person. Nothing here has been confirmed on a second unit. Where a

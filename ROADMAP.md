@@ -31,6 +31,8 @@ A few notes on the table:
 - Cycle, Refresh and Break-in are monitor only for every chemistry, because
   SITREP91 has no start settings for them yet.
 - NiMH, NiCd and Eneloop have no storage mode.
+- Storage was seen discharging on Li-ion, LiFePO4 and Na-ion, and charging on
+  LTO.
 - NiZn and RAM stay monitor only until I've checked their modes on hardware.
 - Of the monitor-only modes, I've only watched a Break-in. Cycle and Refresh
   should show up the same way, but a Cycle has several phases, and it may land
@@ -40,22 +42,24 @@ A few notes on the table:
 
 No dates. This is one person's spare time, and the order may change.
 
-1. **Saved setups.** Set a slot up once and use the same settings again later.
-2. **More charge settings.** Some of the panel's settings aren't in Configure
+1. **Firmware 1.x**, for chargers on the other hardware revision. Watch-only
+   today. Whether slot temperature exists there isn't known yet. It's first
+   so that what follows can be built for both revisions.
+2. **Saved setups.** Set a slot up once and use the same settings again later.
+3. **More charge settings.** Some of the panel's settings aren't in Configure
    yet. Nickel keep voltage can only be set at the panel, because the charger
    ignores it over Bluetooth.
-3. **Show what a run is doing** (charge, discharge or storage) for runs started
+4. **Show what a run is doing** (charge, discharge or storage) for runs started
    at the charger's panel or in SkyRC's app.
-4. **Cards that rearrange themselves.** On narrower screens, lay the four slot
+5. **Cards that rearrange themselves.** On narrower screens, lay the four slot
    cards out two by two instead of in a row, so the window never needs to be
    wider than the screen.
-5. **Names for the remaining alert codes.** Anything that shows as "alert code
+6. **Names for the remaining alert codes.** Anything that shows as "alert code
    N" today. A report with what the charger's panel said is what gets one
    named.
-6. **Cycle, Refresh and Break-in, and storage for the other lithium
-   chemistries.** SITREP91 watches whatever the charger runs, though so
-   far I've only watched a Break-in.
-7. **A catalog of cell models with published specs**, so a program can be
+7. **Cycle, Refresh and Break-in.** SITREP91 watches whatever the charger
+   runs, though so far I've only watched a Break-in.
+8. **A catalog of cell models with published specs**, so a program can be
    filled in from the cell you pick.
 
 **Li-ion HV, NiCd, NiZn and RAM** are on the list only if people ask for them.
