@@ -495,9 +495,9 @@ assert_true("...and it is colored as a warning, not shown as a clean ending",
 assert_true("an ended session is marked over, so a 'still trying' banner "
             "does not outlive it", cap_win._session_over is True)
 _hr = gui.ConfigDialog.__dict__["_update_headroom_note"]
-assert_true("the headroom note's 'maximum' test uses the sent number's "
-            "rounding (8334 mAh sends 10000)",
-            "+ 50) // 100" in _inspect.getsource(_hr)
+assert_true("the headroom note takes the number it shows from "
+            "capacity_limit_mah, the one the packet uses (8334 mAh sends 10000)",
+            "capacity_limit_mah(" in _inspect.getsource(_hr)
             and gui.capacity_limit_mah(8334, True) == gui.CAPACITY_MAH_MAX)
 
 # No usable Bluetooth is a normal answer on a PC without an adapter, not a bug.
@@ -1941,6 +1941,14 @@ assert_true("...and the adapter banner is gone once the session has ended: "
             "it says SITREP91 keeps trying",
             "NO BLUETOOTH ADAPTER" not in m4_win.link_banner.text()
             or m4_win.link_banner.isHidden(), m4_win.link_banner.text())
+assert_true("...and the stale-link banner is gone with it, so a session that "
+            "ended on an adapter problem does not end on 'power-cycle the "
+            "charger'", m4_win.link_banner.isHidden(), m4_win.link_banner.text())
+m4_ctl.cap.adapter_warning = None
+m4_ctl.cap.stale_link_warning = _capture_mod.stale_link_message(6)
+m4_win.on_status("finished: stopped")
+assert_true("a stale-link banner does not outlive the session either",
+            m4_win.link_banner.isHidden(), m4_win.link_banner.text())
 m4_win._session_over = False
 m4_ctl.cap.adapter_warning = None
 m4_ctl.cap.stale_link_warning = None
@@ -4709,6 +4717,45 @@ assert_true("a capacity whose 120 % is past the charger's maximum shows the "
 _typed(_d.capacity_edit, "")
 assert_true("a blank capacity hides the note again",
             _d.headroom_note.isHidden(), _d.headroom_note.text())
+
+# The note's wording depends on the chemistry, so it must follow a chemistry
+# change even when the box does not flip (a box the user has touched).
+_d = _hdlg(_C2.LIION, _M2.DISCHARGE, 2000)
+_d.headroom_box.click()
+_d.headroom_box.click()                  # touched, and ticked again
+_pick(_d.chem_combo, _C2.ENELOOP)
+assert_true("a touched, ticked box keeps its choice on Eneloop (2400 sent) and "
+            "the note now says where the charger stops (2880)",
+            _d.headroom_box.isChecked() and "2400" in _d.headroom_note.text()
+            and "2880" in _d.headroom_note.text()
+            and "Eneloop" in _d.headroom_note.text(), _d.headroom_note.text())
+_pick(_d.chem_combo, _C2.NAION)
+assert_true("...and leaving Eneloop takes the Eneloop wording away again",
+            "Eneloop" not in _d.headroom_note.text()
+            and "2400" in _d.headroom_note.text()
+            and "2880" not in _d.headroom_note.text(), _d.headroom_note.text())
+_d = _hdlg(_C2.ENELOOP, _M2.DISCHARGE, 2000)
+_d.headroom_box.click()                  # ticks, touched
+_d.headroom_box.click()                  # unticks by hand
+_pick(_d.chem_combo, _C2.NAION)
+assert_true("an Eneloop box the user left unticked stays unticked on Na-ion and "
+            "the note says the run stops at 2000, not 2400",
+            not _d.headroom_box.isChecked() and "2000" in _d.headroom_note.text()
+            and "2400" not in _d.headroom_note.text()
+            and "stops there" in _d.headroom_note.text(), _d.headroom_note.text())
+_d = _hdlg(_C2.LIION, _M2.DISCHARGE, 10000)
+assert_true("at 10000 mAh the note says the box adds nothing, not that a cell "
+            "holding more is covered",
+            "adds nothing" in _d.headroom_note.text()
+            and "a little more" not in _d.headroom_note.text(),
+            _d.headroom_note.text())
+_d = _hdlg(_C2.ENELOOP, _M2.DISCHARGE, 10000)
+_d.headroom_box.click()
+assert_true("on Eneloop at 10000 mAh the box adds nothing, and the stop figure "
+            "above the charger's own gate is called an estimate",
+            "on top" not in _d.headroom_note.text()
+            and "about 12000" in _d.headroom_note.text(),
+            _d.headroom_note.text())
 
 # Capacity drives every derived field, so it is the first field under the
 # pull-downs, with its box and note right under it, and Tab goes there next.

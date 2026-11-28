@@ -2007,6 +2007,41 @@ _run_capture_with(_mixed, watch=lambda c: _mseen.append(c.stale_link_warning))
 assert_true("not-founds interrupted by adapter errors do not add up",
             not any(_mseen), str(_mseen))
 
+# The warnings say nothing is being recorded, so they clear when a link is UP,
+# inside session(), and not only when it returns hours later.
+_lw = SimpleNamespace(adapter_warning="no adapter", stale_link_warning="stuck")
+_lw_log = []
+capture.clear_link_warnings(_lw, _lw_log.append)
+assert_true("clear_link_warnings drops both warnings and says so in the log",
+            _lw.adapter_warning is None and _lw.stale_link_warning is None
+            and len(_lw_log) == 2, str(_lw_log))
+_lw_log.clear()
+capture.clear_link_warnings(_lw, _lw_log.append)
+assert_true("...and is silent when there is nothing to clear", _lw_log == [])
+_src_sess = inspect.getsource(capture.session)
+assert_true("session() clears them right after the link is declared up",
+            _src_sess.index("cap.link_up = True")
+            < _src_sess.index("clear_link_warnings(cap, log)")
+            < _src_sess.index("await asyncio.sleep(2.0)"))
+
+# Both warnings can be set when a run of adapter errors follows not-founds. The
+# stale-link verdict is for a missing charger only, so an adapter error ends it.
+_both = ([_Up(OSError("aborted"))] + [_not_found()] * capture.STALE_LINK_AFTER
+         + [_no_adapter()] * capture.NO_ADAPTER_AFTER)
+_bs, _ba = [], []
+cap_b = _fresh_cap()
+try:
+    _run_capture_with(_both + [_Up("done")], cap=cap_b,
+                      watch=lambda c: (_bs.append(c.stale_link_warning),
+                                       _ba.append(getattr(c, "adapter_warning",
+                                                          None))))
+except IndexError:
+    pass
+assert_true("after not-founds then adapter errors, the stale-link warning is "
+            "gone and only the adapter one stands",
+            cap_b.stale_link_warning is None and cap_b.adapter_warning is None
+            and any(_bs) and any(_ba), f"{_bs} {_ba}")
+
 print()
 import inspect  # noqa: E402
 import math  # noqa: E402

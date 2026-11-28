@@ -94,7 +94,8 @@ from capture import (
     RunConfig, RunGroup, RunRequest, SessionOptions, StartInjection,
     advanced_defaults, advanced_fields, c_rate_warning, configure_defaults,
     starting_advanced, starting_cutoff_mv, target_warning, capacity_limit_mah,
-    CAPACITY_HEADROOM_PERCENT, CAPACITY_MAH_MAX, charger_stops_at_mah,
+    CAPACITY_HEADROOM_PERCENT, CAPACITY_MAH_MAX, CEILING_PERCENT,
+    charger_stops_at_mah,
     headroom_default,
     derive_current_ma, derive_storage_discharge_ma,
     control_verified, monitor_only_message, parse_cells, refuse_reason,
@@ -2328,6 +2329,9 @@ class ConfigDialog(QDialog):
                                 chemistry_changed=True)
             if not self._headroom_touched:
                 self.headroom_box.setChecked(headroom_default(chem))
+            # The box may not have toggled, so refresh the note ourselves: its
+            # wording depends on the chemistry (Eneloop's own ceiling).
+            self._update_headroom_note()
         self._update_rate_warning()
         # A monitor-only chemistry cannot be saved as a config at all.
         self.monitor_note.setText(
@@ -2341,34 +2345,45 @@ class ConfigDialog(QDialog):
 
     def _update_headroom_note(self, *_):
         """Say what limit the charger will be sent for the capacity typed, and
-        where it will really stop where that differs (the Eneloop setting)."""
+        where it will really stop where that differs (a chemistry in
+        CEILING_PERCENT, the Eneloop setting)."""
         capacity = self._capacity_value()
         chem = self.chem_combo.currentData()
         if capacity is None:
             text = ""
-        elif self.headroom_box.isChecked():
-            limit = capacity_limit_mah(capacity, True)
-            capped = ((capacity * CAPACITY_HEADROOM_PERCENT + 50) // 100
-                      > CAPACITY_MAH_MAX)
-            how = ("the charger's maximum" if capped else
-                   f"{CAPACITY_HEADROOM_PERCENT}% of {capacity}")
-            text = (f"The charger is told {limit} mAh ({how}), so a cell that "
-                    f"holds a little more than {capacity} mAh is not cut off "
-                    f"early.")
         else:
-            text = (f"The charger is told {capacity} mAh: the run stops there, "
-                    f"even if the cell holds more.")
-        if capacity is not None:
-            sent = (capacity_limit_mah(capacity, True)
-                    if self.headroom_box.isChecked() else capacity)
+            ticked = self.headroom_box.isChecked()
+            sent = capacity_limit_mah(capacity, ticked)
             stops = charger_stops_at_mah(chem, sent)
+            if not ticked:
+                told = (f"The charger is told {capacity} mAh: the run stops "
+                        f"there, even if the cell holds more.")
+            elif sent == capacity:
+                told = (f"The charger is told {capacity} mAh, its maximum, so "
+                        f"the box adds nothing at this capacity: the run "
+                        f"stops there.")
+            else:
+                capped = (sent == CAPACITY_MAH_MAX and
+                          (capacity * CAPACITY_HEADROOM_PERCENT + 50) // 100
+                          > CAPACITY_MAH_MAX)
+                how = ("the charger's maximum" if capped else
+                       f"{CAPACITY_HEADROOM_PERCENT}% of {capacity}")
+                told = (f"The charger is told {sent} mAh ({how}), so a cell "
+                        f"that holds a little more than {capacity} mAh is not "
+                        f"cut off early.")
             if stops != sent:
-                text = (f"The charger is told {sent} mAh and, on the Eneloop "
-                        f"setting, ends a run at 120% of what it is told: "
-                        f"{stops} mAh. That already leaves room for a cell "
-                        f"that holds more than {capacity} mAh"
+                percent = CEILING_PERCENT[chem]
+                name = self.chem_combo.currentText()
+                # The charger's own ceiling was measured at 240 and 120 mAh
+                # only, so above its 10000 mAh gate the figure is an estimate.
+                about = "about " if stops > CAPACITY_MAH_MAX else ""
+                told = (f"The charger is told {sent} mAh and, on the {name} "
+                        f"setting, ends a run at {percent}% of what it is "
+                        f"told: {about}{stops} mAh. That already leaves room "
+                        f"for a cell that holds more than {capacity} mAh"
                         + (", and the box above adds more on top."
-                           if self.headroom_box.isChecked() else "."))
+                           if sent > capacity else "."))
+            text = told
         changed = self.headroom_note.text() != text
         self.headroom_note.setText(text)
         self.headroom_note.setVisible(bool(text))
@@ -3564,11 +3579,12 @@ class MainWindow(QMainWindow):
             # made (and logged) before the first sample would refresh it.
             self._refresh_health()
         # No adapter outranks charger-not-found: with no adapter the charger
-        # cannot be looked for at all.
-        adapter = (getattr(cap, "adapter_warning", None)
-                   if cap and not self._session_over else None)
+        # cannot be looked for at all. Both banners say SITREP91 is still
+        # trying, so neither outlives the session.
+        live = cap is not None and not self._session_over
+        adapter = getattr(cap, "adapter_warning", None) if live else None
         warning = adapter or (getattr(cap, "stale_link_warning", None)
-                              if cap else None)
+                              if live else None)
         if not warning:
             self.link_banner.setVisible(False)
             return

@@ -797,14 +797,16 @@ def starting_cutoff_mv(chemistry) -> int:
 #    standard charge is a slow 0.1C for 16 h, which this is not).
 #  * NiMH / Eneloop DISCHARGE 0.2C: the rate nickel-metal-hydride rated capacity
 #    is specified at (IEC 61951-2, 0.2 It A).
-#  * LiFePO4 CHARGE 0.2C / DISCHARGE 0.5C: the standard rates on the cell
-#    datasheets these were set from (a typical LiFePO4 18650 lists standard
-#    charge 0.2C and standard discharge 0.5C).
+#  * LiFePO4 CHARGE 0.2C / DISCHARGE 0.5C: the standard rates on the vendor
+#    listing for the cell that was tested, a Hakadi 18650 3.2 V 1800 mAh
+#    (standard charge 0.2C, 360 mA; standard discharge 0.5C, 900 mA). One
+#    listing, one cell type; other LiFePO4 cells may list different rates.
 #  * LTO CHARGE and DISCHARGE 0.5C: gentler than the 1C an LTO datasheet calls
 #    standard, since LTO accepts far more current than the other chemistries and
 #    half of that is the rate run on the bench.
-#  * Na-ion CHARGE and DISCHARGE 0.5C: the standard rate on Na-ion 18650
-#    datasheets, whose maximum charge current is only 1C.
+#  * Na-ion CHARGE and DISCHARGE 0.5C: the standard rate on the vendor listing
+#    for the cell that was tested, a Hakadi 18650 1300 mAh Na-ion, whose
+#    maximum charge current is only 1C.
 #  * Li-ion STORAGE: each leg is the same
 #    operation as the plain run, so the charge leg (the main Current field) is
 #    0.5C and the discharge leg (the first Advanced row) is 0.2C, each capped at
@@ -3723,6 +3725,7 @@ async def session(cap: Capture, args, address: str, first: bool,
                                log)
         cap.link_up = True
         cap.link_ok = True
+        clear_link_warnings(cap, log)
         if not first:
             cap.link_restored()
         await asyncio.sleep(2.0)
@@ -4422,6 +4425,10 @@ async def run_capture(cap: Capture, opts, address: str | None = None,
             # dongle is unplugged - is a different situation with a different
             # cure, so it neither builds nor keeps the stale-link verdict.
             not_found = 0
+            if cap.stale_link_warning:
+                cap.stale_link_warning = None
+                log("the stale-link warning no longer applies: the last "
+                    "failure was not a missing charger")
 
         if reason in ("done", "duration", "drift", "refused", "stopped",
                       "start_failed"):
@@ -4479,6 +4486,19 @@ def stale_link_message(attempts: int) -> str:
         f"the charger to be advertising, and it is not.\n"
         f"(If the charger is simply switched off or out of range, switch it "
         f"on or move closer instead.) Still retrying.")
+
+
+def clear_link_warnings(cap, log) -> None:
+    """Drop the no-adapter and stale-link warnings. Both say nothing is being
+    recorded, so they go the moment a link is up - not when the session (which
+    may run for hours) finally returns."""
+    if getattr(cap, "adapter_warning", None):
+        cap.adapter_warning = None
+        log("a Bluetooth adapter is back; the no-adapter warning no longer "
+            "applies")
+    if getattr(cap, "stale_link_warning", None):
+        cap.stale_link_warning = None
+        log("the charger is back; the stale-link warning no longer applies")
 
 
 def no_adapter_message() -> str:

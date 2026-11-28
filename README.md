@@ -316,9 +316,11 @@ glance whether SITREP91 has the charger. After SITREP91 closes cleanly, the
 charger usually reappears within seconds (7 to 10 in my testing), but can take
 up to about two minutes, and SITREP91 waits for it. If it never shows up, check that your phone's SkyRC app
 isn't holding the connection, that the Bluetooth adapter is plugged in and on,
-and that the Diagnose check can see it. With no Bluetooth adapter, or with
-Bluetooth switched off, the window says so and keeps retrying. Worst case, power-cycle the charger, which
-ends any run on it.
+and that the Diagnose check can see it. If the adapter goes away or Bluetooth
+is switched off while SITREP91 is running, the window says so and keeps
+retrying. If there's no adapter or Bluetooth is off when it starts, the window
+says so and stops: turn Bluetooth on, then press Retry. Worst case, power-cycle
+the charger, which ends any run on it.
 
 ## Command-line tool
 
