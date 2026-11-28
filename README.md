@@ -137,9 +137,10 @@ values in Configure against the cell before every start.
   floor of 50 mA and is capped at the charger's own panel default, and
   Storage uses both currents. The LiFePO4 and Na-ion rates are the standard
   rates on the datasheets of the cells I tested. LTO's datasheet says 1C, and
-  SITREP91 uses half that. The safety timer follows from the capacity and
-  current. Values you type yourself, the timer included, are kept when the
-  capacity or chemistry changes, except a cutoff that falls outside the new
+  SITREP91 uses half that. The safety timer follows from the current and
+  the capacity the charger will stop at (see the next point). Values you
+  type yourself, the timer included, are kept when the capacity or chemistry
+  changes, except a cutoff that falls outside the new
   chemistry's range, which resets. Nothing below the panel's own minimums of
   50 mA and 100 mAh is sent. Configure warns you above 1C and asks you to
   check the cell's datasheet. It also warns when a Na-ion charge target is
@@ -158,7 +159,9 @@ values in Configure against the cell before every start.
   ticked by default, sends the charger 120% of what you entered and shows the
   number. Untick it to send the capacity as entered. The Eneloop setting
   already ends a run at 120% of the capacity it's sent, so there the box
-  starts unticked and its note says where the run will stop.
+  starts unticked and its note says where the run will stop. The safety timer
+  is worked out from that same number, so ticking the box, or choosing
+  Eneloop, lengthens it by the same 20%. A timer you typed is left alone.
 - **Configure remembers your cell names.** It offers the names from your
   earlier runs, most recent first. Pick one, or type a new one. A new name
   shows up in the list after its first run. The field is barcode-scanner
@@ -331,7 +334,9 @@ options. It's unsupported, and it follows the same whitelist and range
 checks: it won't start anything the app won't. To start a run it needs
 `--capacity`, your cell's rated capacity in mAh. It works out the current and
 the safety timer from that the way the app does, unless you give them with
-`--current` and `--safety-timer`.
+`--current` and `--safety-timer`. It also starts LiFePO4, LTO and Na-ion at the
+app's cut-off voltages, and LTO's charge target at the app's 2800 mV, unless
+you give `--cutoff-mv` or `--target-mv`.
 
 It differs from the window in a few ways. Storage uses the discharge rate for
 both directions, where Configure sets them separately. The capacity goes to

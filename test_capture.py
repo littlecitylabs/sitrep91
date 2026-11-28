@@ -4775,20 +4775,21 @@ assert_true("every starting value is a verified combination",
                 for m in row["current_ma"]))
 
 _sug = capture.suggest_safety_timer_min
-assert_true("the timer rule for each default (nickel charge x2.5, the rest x1.5)",
+assert_true("the timer rule for each default (nickel charge x2.5, the rest "
+            "x1.5; Eneloop counts its own 120% of the capacity)",
             [_sug(_LI, Mode.DISCHARGE, 5000, 2000),
              _sug(_LI, Mode.CHARGE, 5000, 3000),
              _sug(_NI, Mode.CHARGE, 3000, 1000),
              _sug(_EN, Mode.CHARGE, 2000, 1000),
              _sug(_NI, Mode.DISCHARGE, 3000, 1000),
              _sug(_EN, Mode.DISCHARGE, 2000, 1000)]
-            == [(230, False), (150, False), (450, False), (300, False),
-                (270, False), (180, False)],
+            == [(230, False), (150, False), (450, False), (360, False),
+                (270, False), (220, False)],
             str([_sug(_LI, Mode.DISCHARGE, 5000, 2000),
                  _sug(_NI, Mode.CHARGE, 3000, 1000)]))
-assert_true("an Eneloop charge comes to 300 min - the figure the panel's own "
-            "hand-set timer showed",
-            _sug(_EN, Mode.CHARGE, 2000, 1000)[0] == 300)
+assert_true("an Eneloop charge comes to 360 min: the 300 min the panel's own "
+            "hand-set timer showed, plus the charger's own 120% on that setting",
+            _sug(_EN, Mode.CHARGE, 2000, 1000)[0] == 360)
 assert_true("the old fixed 240 min would cut a 3000 mAh discharge at 500 mA "
             "(6 h); the rule allows it",
             _sug(_LI, Mode.DISCHARGE, 3000, 500)[0] > 360,
@@ -5537,6 +5538,81 @@ assert_true("the timer rule for the bench rates (x1.5, rounded up to 10 min)",
              _sg(_LT, Mode.CHARGE, 1500, 750), _sg(_NA, Mode.DISCHARGE, 1300, 650)]
             == [(450, False), (180, False), (180, False), (180, False)])
 
+# The derived safety timer is judged against the capacity the charger will
+# actually stop at, not the capacity typed: the one SENT (1.2x with the headroom
+# box) and, on the Eneloop setting, 1.2x of that again. Otherwise the timer can
+# end a CV charge of a cell that holds more before the capacity limit does.
+print()
+print("--- the safety timer follows the effective capacity ceiling ---")
+_tc = capture.timer_ceiling_mah
+_EN2 = Chemistry.ENELOOP
+assert_true("the ceiling is the capacity sent, then the charger's own 120% on "
+            "the Eneloop setting",
+            [_tc(_LI, 3000, False), _tc(_LI, 3000, True),
+             _tc(_EN2, 2000, False), _tc(_EN2, 2000, True)]
+            == [3000, 3600, 2400, 2880],
+            str([_tc(_LI, 3000, False), _tc(_LI, 3000, True),
+                 _tc(_EN2, 2000, False), _tc(_EN2, 2000, True)]))
+assert_true("it never counts more than the charger is sent (10000 gate), and "
+            "never less than the capacity entered",
+            _tc(_LI, 9000, True) == 10000 and _tc(_LI, 12000, True) == 12000
+            and _tc(_EN2, 10000, True) == 12000)
+_rq = capture.RunRequest(mode=Mode.DISCHARGE, chemistry=_EN2, current_ma=400,
+                         capacity_mah=2000, safety_timer_min=240,
+                         capacity_headroom=True)
+assert_true("the ceiling is exactly where RunRequest's own limit and the charger's "
+            "ceiling put the stop",
+            _tc(_EN2, 2000, True) == capture.charger_stops_at_mah(
+                _EN2, _rq.capacity_limit_mah()))
+_sh = capture.suggest_safety_timer_min
+assert_true("headroom ticked: the timer is worked out from 120% of the capacity "
+            "(Li-ion 3000 mAh at 600 mA 450 -> 540; charge 3400 at 1700 180 -> 220)",
+            [_sh(_LI, Mode.DISCHARGE, 3000, 600, False),
+             _sh(_LI, Mode.DISCHARGE, 3000, 600, True),
+             _sh(_LI, Mode.CHARGE, 3400, 1700, False),
+             _sh(_LI, Mode.CHARGE, 3400, 1700, True)]
+            == [(450, False), (540, False), (180, False), (220, False)],
+            str([_sh(_LI, Mode.DISCHARGE, 3000, 600, True),
+                 _sh(_LI, Mode.CHARGE, 3400, 1700, True)]))
+assert_true("...and a nickel charge keeps its x2.5 on the larger figure "
+            "(NiMH 3000 mAh at 1000 mA: 450 -> 540)",
+            [_sh(_NI, Mode.CHARGE, 3000, 1000, False),
+             _sh(_NI, Mode.CHARGE, 3000, 1000, True)]
+            == [(450, False), (540, False)])
+assert_true("the Eneloop setting counts its own 120% even with the box unticked "
+            "(charge 2000 at 1000: 360, discharge 220), and the box stacks on it "
+            "(440, 260)",
+            [_sh(_EN2, Mode.CHARGE, 2000, 1000, False),
+             _sh(_EN2, Mode.DISCHARGE, 2000, 1000, False),
+             _sh(_EN2, Mode.CHARGE, 2000, 1000, True),
+             _sh(_EN2, Mode.DISCHARGE, 2000, 1000, True)]
+            == [(360, False), (220, False), (440, False), (260, False)])
+assert_true("the 24 h limit still applies, and still says so",
+            _sh(_LI, Mode.DISCHARGE, 5000, 100, True) == (1440, True)
+            and _sh(_EN2, Mode.DISCHARGE, 5000, 100, False) == (1440, True))
+assert_true("the capacity-sent cap holds: 9000 mAh with the box times 10000, "
+            "not 10800",
+            _sh(_LI, Mode.DISCHARGE, 9000, 2000, True) == (450, False)
+            and _sh(_LI, Mode.DISCHARGE, 9000, 2000, False) == (410, False))
+assert_true("a call that does not mention headroom (the command line, which "
+            "sends the capacity as given) means unticked",
+            _sh(_LI, Mode.DISCHARGE, 3000, 600) == (450, False)
+            and _sh(_EN2, Mode.CHARGE, 2000, 1000) == (360, False))
+_ns = Namespace(start="charge", mode=None, chemistry="eneloop", capacity=2000,
+                current=1000, safety_timer=None)
+with redirect_stdout(io.StringIO()):
+    _why = capture.resolve_start_args(_ns)
+assert_true("--start on Eneloop gets the 360 min timer (the charger's own 120%), "
+            "as Configure does with the box unticked",
+            _why is None and _ns.safety_timer == 360,
+            f"{_why} {_ns.safety_timer}")
+_ns = Namespace(start="discharge", mode=None, chemistry="liion", capacity=3000,
+                current=600, safety_timer=None)
+with redirect_stdout(io.StringIO()):
+    capture.resolve_start_args(_ns)
+assert_true("--start on Li-ion is unchanged: no headroom there, so 450 min",
+            _ns.safety_timer == 450, str(_ns.safety_timer))
+
 # The Advanced rows: the panel's pages, minus a keep voltage never tested here.
 assert_true("charge shows target and C cut-off current; discharge shows D cut-off "
             "current",
@@ -5633,6 +5709,68 @@ with redirect_stdout(io.StringIO()):
 assert_true("--start on LiFePO4 works out 0.2C and its timer, as Configure does",
             _why is None and _ns.current == 360 and _ns.safety_timer == 450,
             f"{_why} {_ns.current} {_ns.safety_timer}")
+
+# The CLI starts the new chemistries at Configure's voltages, not the
+# charger's defaults (LTO 2850 mV charge target is above the datasheet limit; the
+# 1800/2000/2900 mV discharge ends stop a capacity test early).
+_Ch, _Mo = Chemistry, Mode
+
+
+def _cli_volts(chem_name, start, **kw):
+    ns = Namespace(start=start, mode=None, chemistry=chem_name, capacity=3000,
+                   current=None, safety_timer=None, **kw)
+    with redirect_stdout(io.StringIO()):
+        why = capture.resolve_start_args(ns)
+    return why, getattr(ns, "cutoff_mv", None), getattr(ns, "target_mv", None)
+
+
+for _name, _start, _cut, _tgt in (
+        ("lto", "discharge", 1500, None),
+        ("lto", "charge", 1500, 2800),
+        ("lto", "storage", 1500, None),
+        ("lifepo4", "discharge", 2600, None),
+        ("lifepo4", "charge", 2600, None),
+        ("naion", "discharge", 1500, None),
+        ("naion", "charge", 1500, None),
+        ("liion", "discharge", None, None),
+        ("liion", "charge", None, None),
+        ("nimh", "discharge", None, None)):
+    _why, _c, _t = _cli_volts(_name, _start)
+    assert_true(f"CLI --start {_name} {_start}: cut-off {_cut}, target {_tgt}, "
+                f"as Configure starts it",
+                _why is None and (_c, _t) == (_cut, _tgt), f"{_why} {_c} {_t}")
+
+_why, _c, _t = _cli_volts("lto", "charge", cutoff_mv=1600, target_mv=2750)
+assert_true("--cutoff-mv and --target-mv given on the command line are kept",
+            (_c, _t) == (1600, 2750), f"{_c} {_t}")
+_why, _c, _t = _cli_volts("lto", "charge", cutoff_mv=1600)
+assert_true("giving only --cutoff-mv still fills in the LTO charge target",
+            (_c, _t) == (1600, 2800), f"{_c} {_t}")
+for _name, _start in (("lto", "discharge"), ("lto", "charge"),
+                      ("lto", "storage"), ("lifepo4", "discharge"),
+                      ("naion", "discharge"), ("naion", "charge")):
+    _why, _c, _t = _cli_volts(_name, _start)
+    _chem = capture.CHEMISTRY_BY_NAME[_name]
+    _mode = {"discharge": _Mo.DISCHARGE, "charge": _Mo.CHARGE,
+             "storage": _Mo.STORAGE}[_start]
+    _cli = capture.RunRequest(mode=_mode, chemistry=_chem, current_ma=500,
+                              capacity_mah=3000, safety_timer_min=240,
+                              cutoff_mv=_c, target_mv=_t)
+    _win = capture.RunRequest(
+        mode=_mode, chemistry=_chem, current_ma=500, capacity_mah=3000,
+        safety_timer_min=240, cutoff_mv=capture.starting_cutoff_mv(_chem),
+        target_mv=(capture.STARTING_TARGET_MV.get(_chem)
+                   if _mode is _Mo.CHARGE else None))
+    assert_true(f"CLI {_name} {_start}: passes the checks and sends the same "
+                f"packet the window's starting values do",
+                _cli.problem() is None and _win.problem() is None
+                and _apkt(_cli) == _apkt(_win),
+                f"{_cli.problem()} {_win.problem()}")
+_src = inspect.getsource(capture.resolve_start_args)
+assert_true("resolve_start_args reads STARTING_CUTOFF_MV and STARTING_TARGET_MV, "
+            "not copies of their numbers",
+            "STARTING_CUTOFF_MV[chem]" in _src
+            and "STARTING_TARGET_MV[chem]" in _src)
 
 print()
 print("--- capacity headroom: the limit sent to the charger ---")

@@ -1193,9 +1193,10 @@ assert_true("with nothing saved the capacity, current and timer are BLANK (the "
             f"{cd5.cutoff_edit.text()}/{cd5.timer_edit.text()}")
 _type_in(cd5.capacity_edit, "5000")
 assert_true("...entering 5000 mAh works out 1000 mA (0.2C) and the timer "
-            "from it (450 min), and switches Save on",
+            "from it (540 min: the box starts ticked, so 120% of 5000 is "
+            "the ceiling), and switches Save on",
             (cd5.current_edit.text(), cd5.timer_edit.text())
-            == ("1000", "450") and cd5.save_button.isEnabled(),
+            == ("1000", "540") and cd5.save_button.isEnabled(),
             f"{cd5.current_edit.text()}/{cd5.timer_edit.text()}")
 _type_in(cd5.capacity_edit, "")
 assert_true("...and clearing it blanks them again and switches Save off",
@@ -1229,18 +1230,20 @@ assert_true("the note leads with entering the capacity, then the datasheet",
             and "datasheet" in dd.defaults_note.text(),
             dd.defaults_note.text())
 _typed(dd.capacity_edit, "3000")
-assert_true("Li-ion discharge, 3000 mAh: 0.2C = 600 mA, 450 min",
-            _fields(dd) == ("600", "3000", "3200", "450"), str(_fields(dd)))
+assert_true("Li-ion discharge, 3000 mAh: 0.2C = 600 mA, 540 min (3600 mAh "
+            "ceiling with the box ticked)",
+            _fields(dd) == ("600", "3000", "3200", "540"), str(_fields(dd)))
 _pick(dd.chem_combo, _C2.NIMH)
 assert_true("choosing NiMH keeps the capacity and re-derives the rest "
-            "(0.2C = 600 mA, 900 mV, 450 min)",
-            _fields(dd) == ("600", "3000", "900", "450"), str(_fields(dd)))
+            "(0.2C = 600 mA, 900 mV, 540 min)",
+            _fields(dd) == ("600", "3000", "900", "540"), str(_fields(dd)))
 _pick(dd.chem_combo, _C2.ENELOOP)
-assert_true("choosing Eneloop does the same (no Std AA 2000 mAh preset)",
-            _fields(dd) == ("600", "3000", "900", "450"), str(_fields(dd)))
+assert_true("choosing Eneloop does the same (no Std AA 2000 mAh preset; the box "
+            "is unticked but the charger's own 120% gives the same 3600 mAh)",
+            _fields(dd) == ("600", "3000", "900", "540"), str(_fields(dd)))
 _pick(dd.chem_combo, _C2.LIION)
 assert_true("and back to Li-ion",
-            _fields(dd) == ("600", "3000", "3200", "450"), str(_fields(dd)))
+            _fields(dd) == ("600", "3000", "3200", "540"), str(_fields(dd)))
 
 # A chemistry change keeps what the user TYPED (capacity, current), recalculates
 # the rest, and takes back a cutoff that no longer fits the new chemistry.
@@ -1253,7 +1256,7 @@ _pick(dd.chem_combo, _C2.NIMH)
 assert_true("a chemistry change keeps a typed current, drops a typed cutoff "
             "that is outside the new window (Li-ion 3000 on NiMH would "
             "become 900 silently), and re-derives the timer",
-            _fields(dd) == ("700", "3400", "900", "440"), str(_fields(dd)))
+            _fields(dd) == ("700", "3400", "900", "530"), str(_fields(dd)))
 _pick(dd.chem_combo, _C2.LIION)
 _typed(dd.cutoff_edit, "2900")
 _pick(dd.chem_combo, _C2.LIFEPO4)
@@ -1267,8 +1270,9 @@ dd2 = gui.ConfigDialog(None, 1, [1], chemistry=_C2.NIMH)
 _typed(dd2.capacity_edit, "2600")
 _pick(dd2.action_combo, _M2.CHARGE)
 assert_true("an action change re-derives the current at 0.5C, capped at the "
-            "panel's 1000 mA (nickel charge x2.5: 2600 mAh at 1.00 A = 390 min)",
-            (dd2.current_edit.text(), dd2.timer_edit.text()) == ("1000", "390"),
+            "panel's 1000 mA (nickel charge x2.5: 3120 mAh, which is 2600 with "
+            "the box, at 1.00 A = 470 min)",
+            (dd2.current_edit.text(), dd2.timer_edit.text()) == ("1000", "470"),
             str(_fields(dd2)))
 assert_true("...and leaves the capacity the user entered",
             dd2.capacity_edit.text() == "2600")
@@ -1286,11 +1290,12 @@ assert_true("...and blanking it hands it back to the derivation",
 # The timer follows capacity and current until the user takes it over.
 dd = dd2
 _typed(dd.capacity_edit, "2000")
-assert_true("typing a capacity moves the timer (2000 mAh at 1.00 A = 300 min)",
-            dd.timer_edit.text() == "300", dd.timer_edit.text())
+assert_true("typing a capacity moves the timer (2400 mAh, 2000 with the box, at "
+            "1.00 A = 360 min)",
+            dd.timer_edit.text() == "360", dd.timer_edit.text())
 _typed(dd.current_edit, "500")
-assert_true("typing a current moves it too (2000 mAh at 0.50 A = 600 min)",
-            dd.timer_edit.text() == "600", dd.timer_edit.text())
+assert_true("typing a current moves it too (2400 mAh at 0.50 A = 720 min)",
+            dd.timer_edit.text() == "720", dd.timer_edit.text())
 _typed(dd.timer_edit, "45")
 _typed(dd.capacity_edit, "2500")
 assert_true("once the timer is edited by hand it stays put",
@@ -1348,15 +1353,15 @@ assert_true("Storage, 3400 mAh: 0.5C charge = 1700, 0.2C discharge = 680 "
             (_ds.current_edit.text(), _dis.text()) == ("1700", "680"),
             f"{_ds.current_edit.text()} / {_dis.text()}")
 assert_true("...and the timer covers the whole capacity at the slower leg "
-            "(3400 mAh at 680 mA x 1.5 = 450 min)",
-            _ds.timer_edit.text() == "450", _ds.timer_edit.text())
+            "(4080 mAh, 3400 with the box, at 680 mA x 1.5 = 540 min)",
+            _ds.timer_edit.text() == "540", _ds.timer_edit.text())
 assert_true("...and neither leg warns", _ds.rate_warning.isHidden(),
             _ds.rate_warning.text())
 _req = _ds.build_request()
 assert_true("...and the request carries both, always naming the discharge one",
             _req is not None and _req.current_ma == 1700
             and _req.discharge_current_ma == 680
-            and _req.safety_timer_min == 450,
+            and _req.safety_timer_min == 540,
             str(_req) + _ds.error_label.text())
 _typed(_ds.capacity_edit, "800")
 assert_true("a small cell: 400 / 160, and no 1C warning (the old defaults "
@@ -1367,9 +1372,10 @@ _typed(_dis, "500")
 _typed(_ds.capacity_edit, "2600")
 assert_true("a typed discharge current is kept when the capacity changes, "
             "while the charge leg follows (1300), and the timer follows the "
-            "slower leg (2600 at 500 mA x 1.5 = 468, rounded up to 470)",
+            "slower leg (3120 mAh, 2600 with the box, at 500 mA x 1.5 = 561, "
+            "rounded up to 570)",
             (_ds.current_edit.text(), _dis.text(), _ds.timer_edit.text())
-            == ("1300", "500", "470"),
+            == ("1300", "500", "570"),
             f"{_ds.current_edit.text()} {_dis.text()} {_ds.timer_edit.text()}")
 _typed(_dis, "")
 assert_true("blanking it hands it back to the derivation (0.2C of 2600 = 520)",
@@ -3544,8 +3550,8 @@ assert_true("...and every other action's is plain Current",
             _dchg._form.labelForField(_dchg.current_edit).text()
             == "Current (mA)")
 assert_true("storage's timer follows the slower of its two currents "
-            "(5000 mAh at 1.00 A = 450 min)",
-            _d.timer_edit.text() == "450", _d.timer_edit.text())
+            "(6000 mAh, 5000 with the box, at 1.00 A = 540 min)",
+            _d.timer_edit.text() == "540", _d.timer_edit.text())
 
 _mon = gui.ConfigDialog(None, 1, [1], chemistry=_C2.LIION)
 _mon.chem_combo.setCurrentIndex(_mon.chem_combo.findData(_C2.NICD))
@@ -3617,8 +3623,8 @@ assert_true("a changed storage voltage and discharge current reach it",
             _r is not None and _r.storage_mv == 3750
             and _r.discharge_current_ma == 1500, str(_r))
 assert_true("...and storage's timer follows the new discharge current "
-            "(5000 mAh at 1.50 A = 300 min)",
-            _d.timer_edit.text() == "300", _d.timer_edit.text())
+            "(6000 mAh, 5000 with the box, at 1.50 A = 360 min)",
+            _d.timer_edit.text() == "360", _d.timer_edit.text())
 _d = _setup(_C2.LIION, _M2.DISCHARGE)
 _d.adv_edits["trickle_ma"].setText("999")      # a row this page does not show
 _r = _d.build_request()
@@ -4569,14 +4575,15 @@ for _c in _new3g:
     assert_true(f"{_c.name}: Save waits for a capacity, as for every chemistry",
                 not _d.save_button.isEnabled())
 
-# The bench cells: LiFePO4 1800, LTO 1500, Na-ion 1300 mAh.
+# The bench cells: LiFePO4 1800, LTO 1500, Na-ion 1300 mAh. The timer counts the
+# 120% the box (ticked by default) sends.
 _EXPECT = {
-    (_LFg, _M2.DISCHARGE, 1800): ("900", "1800", "2600", "180"),
-    (_LFg, _M2.CHARGE, 1800): ("360", "1800", "2600", "450"),
-    (_LTg, _M2.DISCHARGE, 1500): ("750", "1500", "1500", "180"),
-    (_LTg, _M2.CHARGE, 1500): ("750", "1500", "1500", "180"),
-    (_NAg, _M2.DISCHARGE, 1300): ("650", "1300", "1500", "180"),
-    (_NAg, _M2.CHARGE, 1300): ("650", "1300", "1500", "180"),
+    (_LFg, _M2.DISCHARGE, 1800): ("900", "1800", "2600", "220"),
+    (_LFg, _M2.CHARGE, 1800): ("360", "1800", "2600", "540"),
+    (_LTg, _M2.DISCHARGE, 1500): ("750", "1500", "1500", "220"),
+    (_LTg, _M2.CHARGE, 1500): ("750", "1500", "1500", "220"),
+    (_NAg, _M2.DISCHARGE, 1300): ("650", "1300", "1500", "220"),
+    (_NAg, _M2.CHARGE, 1300): ("650", "1300", "1500", "220"),
 }
 for (_c, _m, _cap), _want in _EXPECT.items():
     _d = _cap_dialog(_c, _m, _cap)
@@ -4756,6 +4763,89 @@ assert_true("on Eneloop at 10000 mAh the box adds nothing, and the stop figure "
             "on top" not in _d.headroom_note.text()
             and "about 12000" in _d.headroom_note.text(),
             _d.headroom_note.text())
+
+# The derived safety timer follows the capacity the charger will actually stop
+# at: the box's 120%, and the Eneloop setting's own 120%.
+print()
+print("--- the derived timer follows the headroom box ---")
+_d = _hdlg(_C2.LIION, _M2.DISCHARGE, 3000)
+assert_true("ticked (the default), a 3000 mAh Li-ion discharge at 600 mA gets "
+            "540 min: the timer is judged against the 3600 mAh sent",
+            _d.current_edit.text() == "600" and _d.timer_edit.text() == "540",
+            f"{_d.current_edit.text()} {_d.timer_edit.text()}")
+_d.headroom_box.click()
+assert_true("unticking re-derives it from the capacity as entered (450 min)",
+            _d.timer_edit.text() == "450", _d.timer_edit.text())
+_d.headroom_box.click()
+assert_true("...and ticking again brings back 540",
+            _d.timer_edit.text() == "540", _d.timer_edit.text())
+assert_true("the request carries the displayed timer",
+            _d.build_request().safety_timer_min == 540)
+_typed(_d.timer_edit, "45")
+_d.headroom_box.click()
+_d.headroom_box.click()
+assert_true("a timer the user typed is never changed by the box",
+            _d.timer_edit.text() == "45", _d.timer_edit.text())
+_typed(_d.timer_edit, "45")
+_pick(_d.chem_combo, _C2.ENELOOP)
+assert_true("...nor by a chemistry change",
+            _d.timer_edit.text() == "45", _d.timer_edit.text())
+
+_d = _hdlg(_C2.ENELOOP, _M2.CHARGE, 2000)
+assert_true("Eneloop starts unticked, yet its charge timer counts the charger's "
+            "own 120%: 2400 mAh at 1000 mA, x2.5 = 360 min",
+            not _d.headroom_box.isChecked() and _d.timer_edit.text() == "360",
+            _d.timer_edit.text())
+_d.headroom_box.click()
+assert_true("ticking the box stacks on it: 2880 mAh = 440 min",
+            _d.timer_edit.text() == "440", _d.timer_edit.text())
+_r = _d.build_request()
+assert_true("...and the saved request holds that timer and the choice",
+            _r.safety_timer_min == 440 and _r.capacity_headroom is True,
+            str(_r))
+
+_d = _hdlg(_C2.LIION, _M2.DISCHARGE, 2000)
+_pick(_d.chem_combo, _C2.ENELOOP)
+assert_true("a chemistry change re-derives the timer for the new ceiling "
+            "(Li-ion ticked and Eneloop unticked both reach 2400 mAh: 540 min)",
+            not _d.headroom_box.isChecked() and _d.timer_edit.text() == "540",
+            _d.timer_edit.text())
+_pick(_d.chem_combo, _C2.NIMH)
+assert_true("...and going on to NiMH (box back on, ceiling 2400) agrees: the "
+            "timer is for capacity / current, 2400 x 1.5 at 400 mA = 540",
+            _d.headroom_box.isChecked() and _d.timer_edit.text() == "540",
+            _d.timer_edit.text())
+
+_saved = _RR0(mode=_M0.DISCHARGE, chemistry=_C2.LIION, current_ma=600,
+              capacity_mah=3000, safety_timer_min=540, capacity_headroom=True)
+_d = _hdlg(existing=_saved)
+assert_true("a saved config with the box ticked reopens with its timer",
+            _d.timer_edit.text() == "540", _d.timer_edit.text())
+_d.headroom_box.click()
+assert_true("...and that timer counts as derived, not typed: unticking the box "
+            "re-derives it (450)",
+            _d.timer_edit.text() == "450", _d.timer_edit.text())
+_saved = _RR0(mode=_M0.DISCHARGE, chemistry=_C2.LIION, current_ma=600,
+              capacity_mah=3000, safety_timer_min=450, capacity_headroom=False)
+_d = _hdlg(existing=_saved)
+_d.headroom_box.click()
+assert_true("an unticked saved config with its derived 450 re-derives to 540 when "
+            "the box is ticked",
+            _d.headroom_box.isChecked() and _d.timer_edit.text() == "540",
+            _d.timer_edit.text())
+_saved = _RR0(mode=_M0.DISCHARGE, chemistry=_C2.LIION, current_ma=600,
+              capacity_mah=3000, safety_timer_min=480, capacity_headroom=True)
+_d = _hdlg(existing=_saved)
+_d.headroom_box.click()
+assert_true("a saved timer that is neither derived figure was typed, and the box "
+            "leaves it alone",
+            _d.timer_edit.text() == "480", _d.timer_edit.text())
+_saved = _RR0(mode=_M0.DISCHARGE, chemistry=_C2.LIION, current_ma=100,
+              capacity_mah=5000, safety_timer_min=1440, capacity_headroom=True)
+_d = _hdlg(existing=_saved)
+assert_true("the 24 h limit still holds with the box on, and its note shows",
+            _d.timer_edit.text() == "1440" and not _d.timer_note.isHidden(),
+            _d.timer_edit.text())
 
 # Capacity drives every derived field, so it is the first field under the
 # pull-downs, with its box and note right under it, and Tab goes there next.

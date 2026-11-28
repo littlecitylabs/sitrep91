@@ -603,7 +603,10 @@ CAPACITY_MAH_MAX = 10000
 # taper. A request can ask for headroom (RunRequest.capacity_headroom), which
 # sends this percentage of the entered capacity, never above the charger's
 # maximum, so such a cell finishes. The entered capacity itself stays the one
-# the run is judged against (percent of rated, the safety timer, the currents).
+# the run is judged against (percent of rated, the currents); the safety timer
+# is judged against the ceiling the charger will actually apply
+# (timer_ceiling_mah), so it does not end a cell that holds more before the
+# capacity limit does.
 CAPACITY_HEADROOM_PERCENT = 120
 
 # The Eneloop chemistry setting makes the charger stop a run at 120% of the
@@ -634,6 +637,17 @@ def capacity_limit_mah(capacity_mah: int, headroom: bool) -> int:
         return capacity_mah
     return min((capacity_mah * CAPACITY_HEADROOM_PERCENT + 50) // 100,
                CAPACITY_MAH_MAX)
+
+
+def timer_ceiling_mah(chemistry, capacity_mah: int, headroom: bool = False) -> int:
+    """The capacity the derived safety timer is worked out from: where the
+    charger will stop the run, which is the capacity SENT (capacity_limit_mah:
+    120% with the headroom box) and, on the Eneloop setting, 120% of that
+    (charger_stops_at_mah). Never less than the capacity entered, so a value
+    past the charger's own gate (which RunRequest.problem refuses anyway) is
+    not made smaller by the cap on what is sent."""
+    sent = max(capacity_mah, capacity_limit_mah(capacity_mah, headroom))
+    return charger_stops_at_mah(chemistry, sent)
 
 # The normalizer's fixed bounds on the two run currents (fw 2.02, config +0x54
 # Chg_Cur and +0x68 DChg_Cur). Like every other numeric field, a value outside
@@ -881,13 +895,18 @@ def configure_defaults(chemistry, mode) -> dict | None:
             "cutoff_mv": starting_cutoff_mv(chemistry)}
 
 
-# Safety-timer rule. minutes = capacity / current x 60 x margin, rounded UP to
-# the next 10 and held to 30-1440 (the charger gates TimeCut at 1440).
+# Safety-timer rule. minutes = ceiling / current x 60 x margin, rounded UP to
+# the next 10 and held to 30-1440 (the charger gates TimeCut at 1440). The
+# ceiling is where the charger will stop the run (timer_ceiling_mah): the
+# capacity entered, 120% of it with the headroom box, and 120% again on the
+# Eneloop setting. Judged against the entered capacity alone, the timer could end
+# a CV charge of a cell that holds more before the capacity limit did.
 # The margin is 1.5 everywhere except a NICKEL CHARGE, where it is 2.5: a nickel
 # cell takes about 1.4x its capacity to fill (charge efficiency is below one,
 # and the capacity counter itself under-reports a nickel charge by ~9.5 %), and
-# the front panel's own timer for an Eneloop charge, set by hand, was 300 min -
-# which is this rule's answer for 2000 mAh at 1000 mA. 1.5 covers the Li-ion
+# the front panel's own timer for an Eneloop charge, set by hand, was 300 min
+# (this rule's answer for 2000 mAh at 1000 mA before the Eneloop setting's own
+# 120% was counted; it now gives 360). 1.5 covers the Li-ion
 # charge measured at 1.34x ideal (1701 mAh at 1500 mA took 91 min against 68)
 # and a nickel discharge, whose CV tail is already inside its 1.0x.
 # Why a rule at all: a fixed 240 min ends a 3000 mAh discharge at 500 mA (6 h)
@@ -905,12 +924,16 @@ TIMER_STEP_MIN = 10
 TIMER_FLOOR_MIN = 30
 
 
-def suggest_safety_timer_min(chemistry, mode, capacity_mah, current_ma):
+def suggest_safety_timer_min(chemistry, mode, capacity_mah, current_ma,
+                             headroom: bool = False):
     """(minutes, capped). `capped` is True when the rule wanted more than the
     charger's 24 h limit and was held to it. None where capacity or current is
-    not a positive number."""
+    not a positive number. `headroom` is whether the run asks for the capacity
+    headroom (RunRequest.capacity_headroom); the command line sends the capacity
+    as given, so it leaves it False."""
     if capacity_mah <= 0 or current_ma <= 0:
         return None
+    capacity_mah = timer_ceiling_mah(chemistry, capacity_mah, headroom)
     num, den = (TIMER_MARGIN_NICKEL_CHARGE
                 if chemistry in NICKEL_CHEMISTRIES and mode is Mode.CHARGE
                 else TIMER_MARGIN)
@@ -4524,8 +4547,10 @@ def no_adapter_message() -> str:
 def resolve_start_args(args) -> str | None:
     """--start needs --capacity, and works out whatever else was not given the
     way Configure does (derive_current_ma: same rates, same minimums, same
-    caps; suggest_safety_timer_min: same rule). Fills args.current and
-    args.safety_timer in place. Returns why it cannot, or None. An attach, or
+    caps; suggest_safety_timer_min: same rule; the discharge cut-off and the
+    charge target Configure starts a chemistry at, STARTING_CUTOFF_MV and
+    STARTING_TARGET_MV). Fills args.current, args.safety_timer, args.cutoff_mv
+    and args.target_mv in place. Returns why it cannot, or None. An attach, or
     anything without --start, is left alone."""
     if not getattr(args, "start", None):
         return None
@@ -4537,6 +4562,21 @@ def resolve_start_args(args) -> str | None:
         "discharge": Mode.DISCHARGE, "charge": Mode.CHARGE,
         "storage": Mode.STORAGE}[args.start]
     chem = CHEMISTRY_BY_NAME[args.chemistry.lower()]
+    # Left unset, a start sends the charger's own default voltages, and for
+    # LiFePO4, LTO and Na-ion those are not what Configure starts at (the
+    # reasons are with STARTING_CUTOFF_MV): a capacity test would stop early,
+    # and LTO would charge above its datasheet limit. Configure sends its
+    # cut-off whatever the action, so this does too. The target is a charge
+    # setting only (RunRequest.problem refuses it elsewhere).
+    if getattr(args, "cutoff_mv", None) is None and chem in STARTING_CUTOFF_MV:
+        args.cutoff_mv = STARTING_CUTOFF_MV[chem]
+        print(f"--cutoff-mv not given: {args.cutoff_mv} mV "
+              "(as Configure starts it)")
+    if (getattr(args, "target_mv", None) is None and mode is Mode.CHARGE
+            and chem in STARTING_TARGET_MV):
+        args.target_mv = STARTING_TARGET_MV[chem]
+        print(f"--target-mv not given: {args.target_mv} mV "
+              "(as Configure starts it)")
     if args.current is None:
         if mode is Mode.STORAGE:
             # One current both ways on this tool: the slower, discharge-leg one.
@@ -4602,12 +4642,14 @@ async def main():
                          "current and the safety timer are worked out from "
                          "it, and nothing assumes a cell's capacity.")
     ap.add_argument("--cutoff-mv", type=int, default=None,
-                    help="discharge cutoff in mV per cell. Omit to use the "
-                         "chemistry default (Li-ion 3200, NiMH 900). For NiMH "
+                    help="discharge cutoff in mV per cell. Omit to use what "
+                         "the app's Configure starts at: Li-ion 3200, NiMH "
+                         "900, LiFePO4 2600, LTO 1500, Na-ion 1500. For NiMH "
                          "capacity testing 1000-1100 is the usual convention.")
     ap.add_argument("--target-mv", type=int, default=None,
-                    help="Li-ion charge ceiling in mV per cell; omit for the "
-                         "chemistry default (~4200). HONORED over BLE on FW 2.02 for "
+                    help="charge ceiling in mV per cell; omit for the "
+                         "chemistry default (Li-ion ~4200; LTO 2800, as the "
+                         "app starts it). HONORED over BLE on FW 2.02 for "
                          "IN-RANGE values only: 4050-4250 mV. Confirmed on hardware: "
                          "target_mv=4100 kneed and CV-regulated at exactly "
                          "4.100 V. OUT-OF-RANGE values are silently dropped to the "

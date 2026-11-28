@@ -2008,7 +2008,8 @@ def typed_fields(existing: RunRequest) -> tuple[set, bool]:
         if second != derive_storage_discharge_ma(chem, cap):
             touched.add("discharge_current_ma")
         current = min(current, second)
-    got = suggest_safety_timer_min(chem, mode, cap, current)
+    got = suggest_safety_timer_min(chem, mode, cap, current,
+                                   existing.capacity_headroom)
     timer_typed = got is None or existing.safety_timer_min != got[0]
     return touched, timer_typed
 
@@ -2030,8 +2031,8 @@ class ConfigDialog(QDialog):
     over (the current, the timer, a cutoff that no longer fits); what you typed
     is kept, a typed timer included. Reopening a slot that already has a config
     shows THAT config, and which of its fields were typed is worked out from the
-    config itself (typed_fields). The timer follows capacity and current until
-    you edit it by hand.
+    config itself (typed_fields). The timer follows capacity, current and the
+    headroom box until you edit it by hand.
     """
 
     def __init__(self, parent, slot, monitored_slots, cell_id=None,
@@ -2271,6 +2272,9 @@ class ConfigDialog(QDialog):
         self.capacity_edit.textChanged.connect(self._update_rate_warning)
         self.capacity_edit.textChanged.connect(self._update_headroom_note)
         self.headroom_box.toggled.connect(self._update_headroom_note)
+        # The timer is judged against the capacity the charger will stop at, so
+        # the box moves a derived timer (a typed one stays).
+        self.headroom_box.toggled.connect(self._recompute_timer)
         # A refusal describes the form as it was; any change to it retires it.
         for edit in (self.current_edit, self.capacity_edit, self.cutoff_edit,
                      self.timer_edit, self.temp_cutoff_edit,
@@ -2619,8 +2623,8 @@ class ConfigDialog(QDialog):
         self.timer_note.setVisible(False)
 
     def _recompute_timer(self, _text=None):
-        """Work the timer out from capacity and current, unless the user has
-        taken it over (see capture.suggest_safety_timer_min)."""
+        """Work the timer out from capacity, current and the headroom box, unless
+        the user has taken it over (see capture.suggest_safety_timer_min)."""
         if self._timer_touched:
             return
         try:
@@ -2636,7 +2640,8 @@ class ConfigDialog(QDialog):
         else:
             got = suggest_safety_timer_min(self.chem_combo.currentData(),
                                            self.action_combo.currentData(),
-                                           capacity, current)
+                                           capacity, current,
+                                           self.headroom_box.isChecked())
         if got is None:
             self.timer_edit.setText("")
             self.timer_note.setVisible(False)
