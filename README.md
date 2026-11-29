@@ -136,13 +136,8 @@ values in Configure against the cell before every start.
   discharge for LiFePO4, and 0.5C both ways for LTO and Na-ion. Each has a
   floor of 50 mA and is capped at the charger's own panel default, and
   Storage uses both currents. The LiFePO4 and Na-ion rates are the standard
-  rates on the datasheets of the cells I tested. LTO's datasheets say 1C, and
-  SITREP91 uses half that. LTO's charge target starts at 2700 mV, the lower of
-  two datasheets for the cell type I tested (2.7 and 2.8 V) and deliberately
-  below the charger's own 2850 mV default; set it from your own cell's
-  datasheet. Na-ion's charge target likewise starts at 3950 mV, the lower of
-  two listings for the cell type I tested (3.95 and 4.1 V) and below the
-  charger's own 4000 mV default. The safety timer follows from the current and
+  rates on the datasheets of the cells I tested. LTO's datasheet says 1C, and
+  SITREP91 uses half that. The safety timer follows from the current and
   the capacity the charger will stop at (see the next point). Values you
   type yourself, the timer included, are kept when the capacity or chemistry
   changes, except a cutoff that falls outside the new
@@ -167,6 +162,15 @@ values in Configure against the cell before every start.
   starts unticked and its note says where the run will stop. The safety timer
   is worked out from that same number, so ticking the box, or choosing
   Eneloop, lengthens it by the same 20%. A timer you typed is left alone.
+- **LTO and Na-ion charge targets start below the charger's defaults.** LTO
+  starts at 2700 mV, where the charger's own default is 2850 mV. The listing
+  for the cells I tested says 2.8 V and another maker's datasheet for the
+  same type says 2.7 V, and I took the lower. Na-ion starts at 3950 mV
+  against the charger's 4000 mV, the lower of two listings for that type of
+  cell (3.95 and 4.1 V). Each was charged once at its starting target and
+  ended normally. If your cell's datasheet gives a higher target, a charge to
+  the lower one stops short of its rated capacity, so set the target from
+  your own cell's datasheet. LiFePO4 charges to the charger's own target.
 - **Configure remembers your cell names.** It offers the names from your
   earlier runs, most recent first. Pick one, or type a new one. A new name
   shows up in the list after its first run. The field is barcode-scanner

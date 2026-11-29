@@ -33,8 +33,8 @@ A few notes on the table:
 - NiMH, NiCd and Eneloop have no storage mode.
 - Storage was seen discharging on Li-ion, LiFePO4 and Na-ion, and charging on
   LTO.
-- LTO and Na-ion charges were run at the targets SITREP91 starts them at, 2700
-  and 3950 mV.
+- LTO and Na-ion charges were each run once at the targets SITREP91 starts
+  them at, 2700 and 3950 mV.
 - NiZn and RAM stay monitor only until I've checked their modes on hardware.
 - Of the monitor-only modes, I've only watched a Break-in. Cycle and Refresh
   should show up the same way, but a Cycle has several phases, and it may land

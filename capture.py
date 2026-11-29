@@ -775,7 +775,7 @@ CONFIGURE_DEFAULTS = {
 #  * LTO discharge end 1500 mV and Na-ion 1500 mV: the datasheets' end of
 #    discharge, which is also the lowest the panel offers (the panel defaults,
 #    1800 and 2000 mV, stop earlier).
-#  * LTO charge target 2700 mV: the lower of two datasheets for the cell type
+#  * LTO charge target 2700 mV: the lower of two sources for the cell type
 #    that was tested (2.8 V on the vendor listing of the cells used, 2.7 V on a
 #    second maker's datasheet for the same 18650 2.4 V 1500 mAh type). Deliberately
 #    below the panel's own default (2850 mV). A target equal to the charger's
