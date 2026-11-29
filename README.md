@@ -136,8 +136,13 @@ values in Configure against the cell before every start.
   discharge for LiFePO4, and 0.5C both ways for LTO and Na-ion. Each has a
   floor of 50 mA and is capped at the charger's own panel default, and
   Storage uses both currents. The LiFePO4 and Na-ion rates are the standard
-  rates on the datasheets of the cells I tested. LTO's datasheet says 1C, and
-  SITREP91 uses half that. The safety timer follows from the current and
+  rates on the datasheets of the cells I tested. LTO's datasheets say 1C, and
+  SITREP91 uses half that. LTO's charge target starts at 2700 mV, the lower of
+  two datasheets for the cell type I tested (2.7 and 2.8 V) and deliberately
+  below the charger's own 2850 mV default; set it from your own cell's
+  datasheet. Na-ion's charge target likewise starts at 3950 mV, the lower of
+  two listings for the cell type I tested (3.95 and 4.1 V) and below the
+  charger's own 4000 mV default. The safety timer follows from the current and
   the capacity the charger will stop at (see the next point). Values you
   type yourself, the timer included, are kept when the capacity or chemistry
   changes, except a cutoff that falls outside the new
@@ -335,9 +340,9 @@ checks: it won't start anything the app won't. To start a run it needs
 `--capacity`, your cell's rated capacity in mAh. It works out the current and
 the safety timer from that the way the app does, unless you give them with
 `--current` and `--safety-timer`. It also starts LiFePO4, LTO and Na-ion at the
-app's cutoff voltages, and LTO's charge target at the app's 2800 mV, unless
-you give `--cutoff-mv` or `--target-mv`. LiFePO4 and Na-ion charge to the
-charger's own targets, as in the app.
+app's cutoff voltages, and the LTO and Na-ion charge targets at the app's 2700
+and 3950 mV, unless you give `--cutoff-mv` or `--target-mv`. LiFePO4 charges to
+the charger's own target, as in the app.
 
 It differs from the window in a few ways. Storage uses the discharge rate for
 both directions, where Configure sets them separately. The capacity goes to

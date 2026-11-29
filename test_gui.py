@@ -4607,22 +4607,26 @@ assert_true("...the target is the panel's, so the request leaves it to the "
             _d.build_request().target_mv is None
             and not _d.advanced_button.isChecked())
 _d = _cap_dialog(_LTg, _M2.CHARGE, 1500)
-assert_true("LTO charge starts its target at the datasheet's 2800, not the "
-            "panel's 2850, and opens Advanced so the change is visible",
-            _vals(_d)["target_mv"] == "2800" and _d.advanced_button.isChecked(),
+assert_true("LTO charge starts its target at 2700 (the lower of two datasheets), "
+            "not the panel's 2850, and opens Advanced so the change is visible",
+            _vals(_d)["target_mv"] == "2700" and _d.advanced_button.isChecked(),
             str(_vals(_d)))
 _r = _d.build_request()
-assert_true("...and the request SENDS 2800 (a value equal to the panel's 2850 "
+assert_true("...and the request SENDS 2700 (a value equal to the panel's 2850 "
             "would be left to the charger, which uses 2850)",
-            _r.target_mv == 2800 and _r.cutoff_mv == 1500
+            _r.target_mv == 2700 and _r.cutoff_mv == 1500
             and _r.chemistry is _LTg and _r.mode is _M2.CHARGE, str(_r))
 _typed(_d.adv_edits["target_mv"], "2850")
 assert_true("typing the panel's own 2850 leaves the target to the charger (None)",
             _d.build_request().target_mv is None)
 _d = _cap_dialog(_NAg, _M2.CHARGE, 1300)
-assert_true("Na-ion charge starts at the panel's 4000 mV, and it needs no warning",
-            _vals(_d)["target_mv"] == "4000" and _d.rate_warning.isHidden(),
+assert_true("Na-ion charge starts at 3950 mV (the lower of two listings), opens "
+            "Advanced so the change is visible, and needs no warning",
+            _vals(_d)["target_mv"] == "3950" and _d.advanced_button.isChecked()
+            and _d.rate_warning.isHidden(),
             f"{_vals(_d)} {_d.rate_warning.text()}")
+assert_true("...and the request sends 3950",
+            _d.build_request().target_mv == 3950)
 _typed(_d.adv_edits["target_mv"], "4100")
 assert_true("above 4000 mV a warning appears: the panel asks for confirmation "
             "and a Bluetooth start skips it",

@@ -775,16 +775,23 @@ CONFIGURE_DEFAULTS = {
 #  * LTO discharge end 1500 mV and Na-ion 1500 mV: the datasheets' end of
 #    discharge, which is also the lowest the panel offers (the panel defaults,
 #    1800 and 2000 mV, stop earlier).
-#  * LTO charge target 2800 mV: the datasheet's charge limit. The panel's own
-#    default (2850 mV) is above it. A target equal to the charger's default is
-#    left to the charger, so this one is sent.
+#  * LTO charge target 2700 mV: the lower of two datasheets for the cell type
+#    that was tested (2.8 V on the vendor listing of the cells used, 2.7 V on a
+#    second maker's datasheet for the same 18650 2.4 V 1500 mAh type). Deliberately
+#    below the panel's own default (2850 mV). A target equal to the charger's
+#    default is left to the charger, so this one is sent.
+#  * Na-ion charge target 3950 mV: the lower of two listings for the 18650 1300 mAh
+#    type that was tested (4.1 +/- 0.05 V on the vendor listing of the cells used,
+#    3.95 +/- 0.05 V on a reseller's listing that names no maker, so it may not be
+#    the same cell). Below the panel's own default (4000 mV), so it is sent.
 STARTING_CUTOFF_MV = {
     Chemistry.LIFEPO4: 2600,
     Chemistry.LTO: 1500,
     Chemistry.NAION: 1500,
 }
 STARTING_TARGET_MV = {
-    Chemistry.LTO: 2800,
+    Chemistry.LTO: 2700,
+    Chemistry.NAION: 3950,
 }
 
 
@@ -4568,7 +4575,7 @@ def resolve_start_args(args) -> str | None:
     # Left unset, a start sends the charger's own default voltages, and for
     # LiFePO4, LTO and Na-ion those are not what Configure starts at (the
     # reasons are with STARTING_CUTOFF_MV): a capacity test would stop early,
-    # and LTO would charge above its datasheet limit. Configure sends its
+    # and LTO and Na-ion would charge above the lower datasheet limit. Configure sends its
     # cut-off whatever the action, so this does too. The target is a charge
     # setting only (RunRequest.problem refuses it elsewhere).
     if getattr(args, "cutoff_mv", None) is None and chem in STARTING_CUTOFF_MV:
@@ -4651,7 +4658,7 @@ async def main():
                          "capacity testing 1000-1100 is the usual convention.")
     ap.add_argument("--target-mv", type=int, default=None,
                     help="charge ceiling in mV per cell; omit for the "
-                         "chemistry default (Li-ion ~4200; LTO 2800, as the "
+                         "chemistry default (Li-ion ~4200; LTO 2700 and Na-ion 3950, as the "
                          "app starts it). HONORED over BLE on FW 2.02 for "
                          "IN-RANGE values only: 4050-4250 mV. Confirmed on hardware: "
                          "target_mv=4100 kneed and CV-regulated at exactly "

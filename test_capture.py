@@ -5644,18 +5644,18 @@ assert_true("the panel's target defaults are 3650 / 2850 / 4000 mV",
 # Starting Advanced values: LTO's target starts at the datasheet's 2.80 V while
 # the panel default (what the charger uses when no target is sent) stays 2.85 V.
 _sa = capture.starting_advanced
-assert_true("LTO's charge starts at 2800 mV; LiFePO4 and Na-ion at the panel's "
-            "3650 and 4000",
-            [_sa(c, _CH)["target_mv"] for c in _new3] == [3650, 2800, 4000])
+assert_true("LTO's charge starts at 2700 mV and Na-ion's at 3950; LiFePO4 at the "
+            "panel's 3650",
+            [_sa(c, _CH)["target_mv"] for c in _new3] == [3650, 2700, 3950])
 assert_true("...while advanced_defaults still reports the panel's own 2850",
             _adv_def(_LT, _CH)["target_mv"] == 2850)
 assert_true("every other starting Advanced value is the panel's, unchanged",
             all(_sa(c, m) == _adv_def(c, m)
                 for c, row in capture.VERIFIED_CONTROL.items() for m in row
-                if (c, m) != (_LT, _CH)))
-assert_true("an LTO charge at 2800 mV puts 2800 in the target field; "
+                if (c, m) not in ((_LT, _CH), (_NA, _CH))))
+assert_true("an LTO charge at 2700 mV puts 2700 in the target field; "
             "naming no target leaves the 2850 default there",
-            _apkt(_areq(_CH, _LT, target_mv=2800))[11:13] == bytes([2800 >> 8, 2800 & 0xFF])
+            _apkt(_areq(_CH, _LT, target_mv=2700))[11:13] == bytes([2700 >> 8, 2700 & 0xFF])
             and _apkt(_areq(_CH, _LT))[11:13] == bytes([2850 >> 8, 2850 & 0xFF]))
 assert_true("every starting Advanced request passes problem()",
             all(_areq(m, c, **_sa(c, m)).problem() is None
@@ -5729,12 +5729,12 @@ def _cli_volts(chem_name, start, **kw):
 
 for _name, _start, _cut, _tgt in (
         ("lto", "discharge", 1500, None),
-        ("lto", "charge", 1500, 2800),
+        ("lto", "charge", 1500, 2700),
         ("lto", "storage", 1500, None),
         ("lifepo4", "discharge", 2600, None),
         ("lifepo4", "charge", 2600, None),
         ("naion", "discharge", 1500, None),
-        ("naion", "charge", 1500, None),
+        ("naion", "charge", 1500, 3950),
         ("liion", "discharge", None, None),
         ("liion", "charge", None, None),
         ("nimh", "discharge", None, None)):
@@ -5748,7 +5748,7 @@ assert_true("--cutoff-mv and --target-mv given on the command line are kept",
             (_c, _t) == (1600, 2750), f"{_c} {_t}")
 _why, _c, _t = _cli_volts("lto", "charge", cutoff_mv=1600)
 assert_true("giving only --cutoff-mv still fills in the LTO charge target",
-            (_c, _t) == (1600, 2800), f"{_c} {_t}")
+            (_c, _t) == (1600, 2700), f"{_c} {_t}")
 for _name, _start in (("lto", "discharge"), ("lto", "charge"),
                       ("lto", "storage"), ("lifepo4", "discharge"),
                       ("naion", "discharge"), ("naion", "charge")):
