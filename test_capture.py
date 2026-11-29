@@ -5641,8 +5641,9 @@ assert_true("the panel's storage voltages are 3300 / 2400 / 3500 mV and its "
 assert_true("the panel's target defaults are 3650 / 2850 / 4000 mV",
             [_adv_def(c, _CH)["target_mv"] for c in _new3] == [3650, 2850, 4000])
 
-# Starting Advanced values: LTO's target starts at the datasheet's 2.80 V while
-# the panel default (what the charger uses when no target is sent) stays 2.85 V.
+# Starting Advanced values: LTO's target starts at 2.70 V and Na-ion's at 3.95 V,
+# below the panel defaults (2.85 V and 4.00 V; what the charger uses when no
+# target is sent).
 _sa = capture.starting_advanced
 assert_true("LTO's charge starts at 2700 mV and Na-ion's at 3950; LiFePO4 at the "
             "panel's 3650",

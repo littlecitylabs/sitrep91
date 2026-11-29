@@ -2972,9 +2972,9 @@ class SlotCard(QGroupBox):
         or a finished run's last one - never on its value, and never on any
         other slot's (see the rule above temp_view)."""
         p = gui_theme.PALETTES[self.mode]
-        colour = f" color: {p['text_dim']};" if self.temp_greyed else ""
+        color = f" color: {p['text_dim']};" if self.temp_greyed else ""
         self.temp_value.setStyleSheet(
-            f"font-family: Consolas, monospace; font-size: 15px;{colour}")
+            f"font-family: Consolas, monospace; font-size: 15px;{color}")
         self.temp_detail.setStyleSheet(
             f"font-size: 11px; color: {p['text_dim']};")
 
@@ -3019,9 +3019,9 @@ class SlotCard(QGroupBox):
         convention as a finished run's temperature. Never color by value."""
         p = gui_theme.PALETTES[self.mode]
         for name, lab in self.values.items():
-            colour = f" color: {p['text_dim']};" if name in self._held else ""
+            color = f" color: {p['text_dim']};" if name in self._held else ""
             lab.setStyleSheet(
-                f"font-family: Consolas, monospace; font-size: 15px;{colour}")
+                f"font-family: Consolas, monospace; font-size: 15px;{color}")
         self.readings_note.setStyleSheet(
             f"font-size: 11px; color: {p['text_dim']};")
 
@@ -3181,12 +3181,12 @@ class GroupControlCard(QGroupBox):
         # Title + border in the group's color, matching the ◆ tags on the slot
         # cards so the tie reads across both.
         p = gui_theme.PALETTES[mode]
-        colour = gui_theme.group_color(self.group_id - 1, mode)
+        color = gui_theme.group_color(self.group_id - 1, mode)
         self.setStyleSheet(
-            f"QGroupBox {{ background: {p['card']}; border: 1px solid {colour}; "
+            f"QGroupBox {{ background: {p['card']}; border: 1px solid {color}; "
             f"border-radius: 8px; margin-top: 10px; padding-top: 8px; }} "
             f"QGroupBox::title {{ subcontrol-origin: margin; left: 10px; "
-            f"padding: 0 4px; color: {colour}; font-weight: bold; }}")
+            f"padding: 0 4px; color: {color}; font-weight: bold; }}")
 
     def set_action_states(self, can_start: bool, can_stop: bool):
         self.start_button.setEnabled(can_start)
@@ -3612,7 +3612,7 @@ class MainWindow(QMainWindow):
         p = gui_theme.PALETTES[self.mode]
         # Error color wins once any error has occurred - a warning-colored
         # banner must never mask that a reading was actually wrong.
-        colour = p["error"] if self.drift_errors else p["warn"]
+        color = p["error"] if self.drift_errors else p["warn"]
         parts = []
         if self.drift_errors:
             parts.append(f"{self.drift_errors} error"
@@ -3624,7 +3624,7 @@ class MainWindow(QMainWindow):
             f"  ⚠  PROTOCOL DRIFT: {', '.join(parts)} — readings may "
             f"be wrong; see the session log. This run is suspect.")
         self.drift_banner.setStyleSheet(
-            f"QLabel {{ background: {colour}; color: {p['card']}; "
+            f"QLabel {{ background: {color}; color: {p['card']}; "
             f"font-weight: bold; padding: 6px 10px; border-radius: 6px; }}")
         self.drift_banner.setVisible(True)
 
@@ -3693,8 +3693,8 @@ class MainWindow(QMainWindow):
             style = (f"QLabel {{ color: {p['text_dim']}; font-weight: bold; "
                      f"padding: 4px 10px; }}")
         else:
-            colour = p["ok"] if kind == "connected" else p["error"]
-            style = (f"QLabel {{ background: {colour}; color: {p['card']}; "
+            color = p["ok"] if kind == "connected" else p["error"]
+            style = (f"QLabel {{ background: {color}; color: {p['card']}; "
                      f"font-weight: bold; padding: 4px 10px; "
                      f"border-radius: 6px; }}")
         if self.connection_label.text() != text:
@@ -3707,25 +3707,25 @@ class MainWindow(QMainWindow):
         # carry a reason that the transient status line would otherwise lose,
         # and the label is colored so the outcome reads at a glance.
         p = gui_theme.PALETTES[self.mode]
-        colour = None
+        color = None
         detail = getattr(self.controller.source, "last_error", None)
         if reason == "refused":
             why = self._last_refusal or "a guardrail declined to start"
             text = f"REFUSED: {why}"
-            colour = p["error"]
+            color = p["error"]
         elif (reason == "error" and detail
               and getattr(self.controller.source, "error_is_plain", False)):
             text = detail
-            colour = p["error"]
+            color = p["error"]
         elif reason == "error" and detail:
             where = getattr(self.controller.source, "crash_log", None)
             text = (f"capture failed: {detail}   (details: "
                     f"{where or 'the session log'})")
-            colour = p["error"]
+            color = p["error"]
         elif reason == "drift":
             text = ("ended on protocol drift errors — the data is suspect; "
                     "see the session log")
-            colour = p["error"]
+            color = p["error"]
         elif reason == "no-device":
             # The line BleSource sets ("no MC5000 found ...") used to be
             # overwritten at once by "capture ended: no-device | runs saved",
@@ -3734,20 +3734,20 @@ class MainWindow(QMainWindow):
                     "Another SITREP91 window or SkyRC's phone app may be "
                     "holding it: close it, then press Retry (or close and "
                     "reopen SITREP91). (Nothing was recorded.)")
-            colour = p["warn"]
+            color = p["warn"]
         elif reason == "disconnected":
             text = "ended: Bluetooth disconnected and did not recover"
-            colour = p["warn"]
+            color = p["warn"]
         elif reason == "duration":
             text = ("recording ended at the --max-hours limit; a run still "
                     "going was left going on the charger, not stopped   |   "
                     f"runs saved in {self.controller.runs_dir}")
-            colour = p["warn"]
+            color = p["warn"]
         else:   # done, stopped - clean endings
             text = (f"capture ended: {reason}   |   runs saved in "
                     f"{self.controller.runs_dir}")
         self.status_label.setStyleSheet(
-            f"color: {colour}; font-weight: bold;" if colour else "")
+            f"color: {color}; font-weight: bold;" if color else "")
         self.status_label.setText(text)
         self.stop_button.setEnabled(False)
         self.retry_button.setVisible(True)

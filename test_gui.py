@@ -780,7 +780,7 @@ card.render_state("running", req3)
 run_dot = card.state_dot.styleSheet()
 card.render_state("finished", req3)
 fin_dot = card.state_dot.styleSheet()
-assert_true("the state dot recolours with the state", run_dot != fin_dot)
+assert_true("the state dot recolors with the state", run_dot != fin_dot)
 assert_true("the running dot uses the running state color",
             gui_theme.state_color("running", gui_theme.DARK) in run_dot, run_dot)
 assert_true("the state dot is not the slot identity color",
@@ -2007,7 +2007,7 @@ warn_style = drift_win.drift_banner.styleSheet()
 drift_win.on_sample(_sample(1, "error"))
 assert_true("an error is counted", "1 error" in drift_win.drift_banner.text(),
             drift_win.drift_banner.text())
-assert_true("the banner recolours to error (error wins over warning)",
+assert_true("the banner recolors to error (error wins over warning)",
             drift_win.drift_banner.styleSheet() != warn_style
             and gui_theme.PALETTES["dark"]["error"] in drift_win.drift_banner.styleSheet())
 
@@ -2019,7 +2019,7 @@ assert_true("a later clean sample does NOT clear the banner - run stays suspect"
 # The banner recolors on a theme switch rather than going stale.
 drift_win.theme_choice = gui_theme.LIGHT
 drift_win.apply_theme()
-assert_true("the banner survives a theme switch and recolours",
+assert_true("the banner survives a theme switch and recolors",
             (not drift_win.drift_banner.isHidden())
             and gui_theme.PALETTES["light"]["error"] in drift_win.drift_banner.styleSheet())
 

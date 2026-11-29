@@ -580,14 +580,15 @@ def monitor_only_message(chemistry, mode=None) -> str:
             f"You can still start it at the charger's front panel and watch "
             f"and record it here.")
 
-# The charger honors a BLE charge-voltage target ONLY in this range - Li-ion's,
-# the panel's own 4.05-4.25 V. Hardware-confirmed (a 4.100 V target was
-# regulated to exactly 4.100 V). Out-of-range values are SILENTLY dropped to the
-# per-chemistry default (~4.2 V) by the firmware - the exact trap that produced
-# the long-wrong "target_mv ignored" verdict (earlier tests used 3.5/3.8 V, below
-# the floor). So target_mv is refused outside this range, and on chemistries /
-# modes where it is not verified, rather than let a charge run at a voltage the
-# user did not ask for. Only Li-ion is confirmed; widen when others are tested.
+# The charger honors a BLE charge-voltage target ONLY inside a per-chemistry
+# window (protocol.VOLTAGE_GATES). Hardware-confirmed: a Li-ion 4.100 V target
+# was regulated to exactly 4.100 V, and LTO 2700 mV and Na-ion 3950 mV charges
+# held those values. Out-of-range values are SILENTLY dropped to the
+# per-chemistry default by the firmware - the exact trap that produced the
+# long-wrong "target_mv ignored" verdict (earlier tests used 3.5/3.8 V, below
+# Li-ion's floor). So target_mv is refused outside the chemistry's window, and on
+# any action but a charge, rather than let a charge run at a voltage the user
+# did not ask for.
 # Both voltage fields are RANGE-GATED by the firmware: a value outside the
 # per-chemistry window is silently replaced with the chemistry default, with no
 # error and nothing observable over BLE. protocol.VOLTAGE_GATES holds the
@@ -975,8 +976,8 @@ NAION_PANEL_CONFIRM_MV = 4000
 def target_warning(chemistry, mode, target_mv) -> str | None:
     """A plain warning when a Na-ion charge target is above the level at which
     the charger's own panel asks for confirmation, or None. Warns, never
-    refuses: the firmware's window (3200-4150 mV) and the usual 4.1 V datasheet
-    limit both allow it."""
+    refuses: the firmware's window (3200-4150 mV) allows it, and so may the
+    cell's own datasheet."""
     if (chemistry is not Chemistry.NAION or mode is not Mode.CHARGE
             or target_mv is None or target_mv <= NAION_PANEL_CONFIRM_MV):
         return None
@@ -1195,9 +1196,9 @@ class RunRequest:
                     "link dropping or the machine sleeping, so a run always "
                     "has one.")
         if self.target_mv is not None:
-            # target_mv is a CHARGE ceiling, verified only for Li-ion. Refuse it
-            # anywhere else, and refuse out-of-range values loudly - the firmware
-            # silently drops those to the default, which is not what was asked.
+            # target_mv is a CHARGE ceiling. Refuse it on any other action, and
+            # refuse out-of-range values loudly - the firmware silently drops
+            # those to the default, which is not what was asked.
             if self.mode is not Mode.CHARGE:
                 return (f"target voltage is a charge ceiling; it does not apply "
                         f"to {self.mode.name.lower()}. Drop the target voltage.")
@@ -4589,7 +4590,10 @@ def resolve_start_args(args) -> str | None:
               "(as Configure starts it)")
     if args.current is None:
         if mode is Mode.STORAGE:
-            # One current both ways on this tool: the slower, discharge-leg one.
+            # One current both ways on this tool: the discharge leg's. For
+            # LiFePO4 that is the faster 0.5C, so this tool charges a LiFePO4
+            # Storage run faster than Configure does (0.2C); the README says
+            # Storage uses the discharge rate both ways.
             derived = derive_storage_discharge_ma(chem, args.capacity)
         else:
             derived = derive_current_ma(chem, mode, args.capacity)
@@ -4660,13 +4664,15 @@ async def main():
                     help="charge ceiling in mV per cell; omit for the "
                          "chemistry default (Li-ion ~4200; LTO 2700 and Na-ion 3950, as the "
                          "app starts it). HONORED over BLE on FW 2.02 for "
-                         "IN-RANGE values only: 4050-4250 mV. Confirmed on hardware: "
-                         "target_mv=4100 kneed and CV-regulated at exactly "
-                         "4.100 V. OUT-OF-RANGE values are silently dropped to the "
-                         "chemistry default by the firmware (what made it look "
-                         "'ignored' in earlier 3.5/3.8 V tests), so values outside "
-                         "4050-4250 are REFUSED here rather than sent, and it is "
-                         "accepted only for a Li-ion charge.")
+                         "IN-RANGE values only, and the range depends on the "
+                         "chemistry (Li-ion 4050-4250 mV, LTO 2600-2900, Na-ion "
+                         "3200-4150; protocol.VOLTAGE_GATES has the rest). "
+                         "Confirmed on hardware: Li-ion target_mv=4100 kneed and "
+                         "CV-regulated at exactly 4.100 V. OUT-OF-RANGE values "
+                         "are silently dropped to the chemistry default by the "
+                         "firmware (what made it look 'ignored' in earlier "
+                         "3.5/3.8 V tests), so they are REFUSED here rather "
+                         "than sent. Accepted for a charge only.")
     ap.add_argument("--ir-samples", type=int, default=2,
                     help="how many extra internal-resistance samples to take "
                          "before starting the run (0 disables). The charger "
