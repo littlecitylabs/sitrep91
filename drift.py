@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Little City Labs
+# MIT License. See LICENSE.
+
 """
 Protocol drift detection for the MC5000.
 

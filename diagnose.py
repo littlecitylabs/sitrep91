@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Little City Labs
+# MIT License. See LICENSE.
+
 """
 SITREP91 diagnostics: a scan-only health check, for troubleshooting and for
 anyone reporting a problem. Run it with `SITREP91.bat --diagnose`.

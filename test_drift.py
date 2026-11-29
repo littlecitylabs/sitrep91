@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Little City Labs
+# MIT License. See LICENSE.
+
 """
 Prove the drift detector catches the real failures we hit today,
 plus synthetic versions of the ones we got lucky on.

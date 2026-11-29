@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Little City Labs
+# MIT License. See LICENSE.
+
 """
 Validate runfiles.py - the portable folder layout, settings.ini and run-folder
 naming - with no charger, no Bluetooth and no Qt.

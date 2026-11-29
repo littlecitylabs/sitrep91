@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Little City Labs
+# MIT License. See LICENSE.
+
 """
 A crash must never be silent.
 

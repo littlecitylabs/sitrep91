@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Little City Labs
+# MIT License. See LICENSE.
+
 """
 Tests for diagnose.py: the scan-only health check. The Bluetooth scan is
 replaced by a stand-in, so nothing here touches a radio; nothing is written

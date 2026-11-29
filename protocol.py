@@ -1,3 +1,9 @@
+# Copyright (c) 2026 Little City Labs
+# MIT License. See LICENSE.
+#
+# Portions derived from skyrc-mc-rs, Copyright 2026 Roman Samarev (MIT).
+# See THIRD_PARTY_NOTICES.md.
+
 """
 MC5000 BLE protocol - core encode/decode logic.
 

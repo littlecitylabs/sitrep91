@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Little City Labs
+# MIT License. See LICENSE.
+
 """
 Tests for crashlog.py: a crash must never be silent. Pure logic plus real
 subprocesses that import gui.py and fail on purpose (the released app has no

@@ -335,8 +335,9 @@ checks: it won't start anything the app won't. To start a run it needs
 `--capacity`, your cell's rated capacity in mAh. It works out the current and
 the safety timer from that the way the app does, unless you give them with
 `--current` and `--safety-timer`. It also starts LiFePO4, LTO and Na-ion at the
-app's cut-off voltages, and LTO's charge target at the app's 2800 mV, unless
-you give `--cutoff-mv` or `--target-mv`.
+app's cutoff voltages, and LTO's charge target at the app's 2800 mV, unless
+you give `--cutoff-mv` or `--target-mv`. LiFePO4 and Na-ion charge to the
+charger's own targets, as in the app.
 
 It differs from the window in a few ways. Storage uses the discharge rate for
 both directions, where Configure sets them separately. The capacity goes to

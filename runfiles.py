@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Little City Labs
+# MIT License. See LICENSE.
+
 """
 Where the toolkit keeps its files: the portable folder layout, settings.ini,
 and the one-folder-per-slot-per-run naming.

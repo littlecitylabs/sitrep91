@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Little City Labs
+# MIT License. See LICENSE.
+
 """
 Validate gui.py and gui_theme.py - no charger, no Bluetooth, no window.
 

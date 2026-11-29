@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Little City Labs
+# MIT License. See LICENSE.
+
 """
 Validate capture.py's frame handling - no charger, no Bluetooth.
 
