@@ -1,8 +1,8 @@
 # The epic tale of four slot temperatures
 
 The MC5000 has a temperature sensor in each of its four bays, and it will
-report the reading over Bluetooth if you ask. SkyRC's app never asks, and I
-haven't found it in the manual. This is how I found it, and how I checked that
+report the reading over Bluetooth if you ask. I've never seen SkyRC's app ask,
+and I haven't found it in the manual. This is how I found it, and how I checked that
 it means something.
 
 ## How it was found
@@ -16,12 +16,12 @@ request that reads the slots, `0x55`, and confirmed it on the hardware the
 same day. I haven't yet traced where the other three sit, or looked for a way to read
 them.
 
-## Why the existing projects missed it
+## Why watching the app doesn't find it
 
-Two public reverse-engineering projects looked at temperature on the MC5000,
-and neither found it. Both were working from captures of the
-app's Bluetooth traffic. The charger answers `0x55`, but in the captures I've
-seen its own app never sends it, so there was nothing to watch. Reading the firmware got around that.
+When I found it in September 2026, neither of the two public MC5000 projects
+I knew of read slot temperature. The charger answers `0x55`, but in the
+captures I've seen its own app never sends it, so watching the app's traffic
+has nothing to show. Reading the firmware got around that.
 
 ## How I know it's real
 

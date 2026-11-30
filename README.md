@@ -4,8 +4,8 @@ A standalone telemetry and control app for the SkyRC MC5000.
 
 SITREP91 talks to the MC5000 four-slot battery analyzer over Bluetooth. It
 starts and stops each slot on its own, streams every reading to CSV files, one
-per slot per run, and **reads the temperature of each slot**, which nothing
-else I've found that talks to this charger can do.
+per slot per run, and **reads the temperature of each slot**. As far as I
+know, it's the first public tool to do that.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/sitrep91-dark.png">
@@ -17,11 +17,11 @@ charge, and an Eneloop discharging, with the slot temperature chart.*
 
 It's an independent project, **not affiliated with or endorsed by SkyRC.**
 
-SkyRC doesn't publish the Bluetooth protocol. Other projects have mapped parts
-of it by watching the traffic between the charger and SkyRC's app, which only
-shows the requests that app happens to make. I worked from the charger's
-firmware, which shows every request the charger will answer, including a few
-the app never sends, and then confirmed each one I use on the charger itself.
+SkyRC doesn't publish the Bluetooth protocol. I worked it out from two
+directions: probing the charger on the bench, and reading its firmware, which
+shows every request the charger will answer, including a few I've never seen
+SkyRC's app send. Each request SITREP91 uses was then confirmed on the
+charger itself.
 
 **Control is only enabled for the chemistries I've actually run on my own
 charger: Li-ion, LiFePO4, LTO and Na-ion (charge, discharge, storage) and
@@ -220,23 +220,35 @@ capability the charger lacks. It adds a computer.
   SITREP91 crashes or is killed, the run carries on at the charger and
   finishes on its own safety timer.
 
-## Why SITREP91 instead of other third-party tools
+## What's been checked on the charger
 
-This is where the protocol work earns its keep. Several repeated
-descriptions of the MC5000's protocol are wrong in ways that produce
-plausible numbers instead of errors: a discharge that silently runs as a
-break-in on a NiMH cell, an elapsed timer that restarts after 18 hours, a
-capacity setting that quietly truncates a run so it reads as a bad cell. I
-found each of those, measured it against hardware, checked it against the
-charger's own firmware, and handled it.
+A protocol mistake with this charger rarely shows up as an error. It shows up
+as a plausible number. These are the places I found where that can happen on
+firmware 2.02, and what stands behind each.
+
+- **A nickel discharge is sent as a discharge.** The firmware has a mode
+  value that starts a Break-in on a nickel cell. I've seen the charger report
+  that mode during a Break-in started at its panel, and SITREP91 has never
+  sent it. The nickel discharges SITREP91 does send have been run on the
+  charger more than a dozen times, including full discharges to the cutoff,
+  and they discharged. A Break-in takes about 38 hours, so this is one to get
+  right.
+- **Elapsed time doesn't wrap.** The elapsed-time field is 32 bits wide. A
+  Break-in I recorded ran 136,988 seconds, about 38 hours, and read correctly.
+  A 16-bit count would have wrapped at about 18 hours.
+- **The capacity setting is also a stop.** The charger ends a run when its
+  own count reaches the capacity it was sent, and raises an alert on its
+  panel and over Bluetooth. SITREP91 shows that reason on the slot's card and
+  records it with the run, so a run that stopped at the limit isn't taken for
+  a cell that came up short. The first time I saw it on the charger was an
+  early bug of my own that ended a run at 1 mAh.
 
 Everything SITREP91 uses to start or control a run was tested on this
 charger, on firmware 2.02, during development that started in August 2026 and
 ran to well over 200 recorded runs. On any other firmware it only watches.
 Commands the charger accepts but I haven't tested, SITREP91 doesn't send.
 
-There's also one measurement here that I haven't found in any other MC5000
-tool, including SkyRC's own app.
+SITREP91 also reads each slot's temperature, which is the next section.
 
 ## Slot temperature
 
